@@ -1357,6 +1357,34 @@
         });
         facadeFronts.push(bldWallMat);
         const bldRoofMat = mat('#262c3c');
+        // speed limits by OSM road class (km/h)
+        const LIMIT = [100, 80, 60, 50, 50, 40, 40, 30];
+        const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6).translate(0, 1.2, 0);
+        const signDiscGeo = new THREE.CircleGeometry(0.42, 20);
+        const signMats = {};
+        function signMat(lim) {
+            if (!signMats[lim]) {
+                const c = document.createElement('canvas');
+                c.width = c.height = 64;
+                const g = c.getContext('2d');
+                g.fillStyle = '#f4f4f4';
+                g.fillRect(0, 0, 64, 64);
+                g.strokeStyle = '#d42a2a';
+                g.lineWidth = 9;
+                g.beginPath();
+                g.arc(32, 32, 26, 0, Math.PI * 2);
+                g.stroke();
+                g.fillStyle = '#111';
+                g.font = '800 25px "DM Sans", Arial, sans-serif';
+                g.textAlign = 'center';
+                g.textBaseline = 'middle';
+                g.fillText(String(lim), 32, 34);
+                const t = new THREE.CanvasTexture(c);
+                signMats[lim] = new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide });
+            }
+            return signMats[lim];
+        }
+        const signPoleMat = mat('#8a93a0');
         const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 7, 6).translate(0, 3.5, 0);
         const bulbGeo = new THREE.SphereGeometry(0.35, 8, 6).translate(0, 7.2, 0);
         const trunkGeo = new THREE.CylinderGeometry(0.16, 0.22, 2, 6).translate(0, 1, 0);
@@ -1502,6 +1530,7 @@
             const dashes = accNew();
             const arrows = accNew();
             const lamps = [];
+            const signs = [];
             const trees = [];
             const walls = accNew();
             const caps = accNew();
@@ -1619,6 +1648,20 @@
                 }
                 const tx = (bx - ax) / L;
                 const tz = (bz - az) / L;
+                // speed-limit signs on the right-hand side, facing oncoming traffic, just after a junction
+                if (cls <= 5 && L > 18) {
+                    const nseg = epts[k].length / 2 - 1;
+                    const lim = LIMIT[cls];
+                    const off = hw + sw + 0.8;
+                    if (j === 0 && eone[k] !== -1 && elen[k] > 50) {
+                        const u = Math.min(22, L * 0.6);
+                        signs.push([ax + tx * u - tz * off, az + tz * u + tx * off, Math.atan2(-tx, -tz), lim]);
+                    }
+                    if (j === nseg - 1 && eone[k] !== 1 && elen[k] > 50) {
+                        const u = Math.min(22, L * 0.6);
+                        signs.push([bx - tx * u + tz * off, bz - tz * u - tx * off, Math.atan2(tx, tz), lim]);
+                    }
+                }
                 // lamps on the bigger roads, trees on the neighbourhood streets
                 if (cls <= 4 && ((i / 2 + Math.floor(ax)) & 1) === 0) {
                     const side = rng() < 0.5 ? -1 : 1;
@@ -1766,6 +1809,16 @@
             add2(accGeo(walks, false), walkMat);
             add2(accGeo(dashes, false), dashMat);
             add2(accGeo(arrows, false), arrowMat);
+            for (const [sx, sz, ry, lim] of signs) {
+                if (inKeepOut(sx, sz) || roadQuery(sx, sz).surf === 'road') continue;
+                const y = terrainY(sx, sz);
+                const pole = new THREE.Mesh(signPoleGeo, signPoleMat);
+                pole.position.set(sx, y, sz);
+                const disc = new THREE.Mesh(signDiscGeo, signMat(lim));
+                disc.position.set(sx, y + 2.35, sz);
+                disc.rotation.y = ry;
+                grp.add(pole, disc);
+            }
             add2(accGeo(walls, true), bldWallMat);
             add2(accGeo(caps, false), bldRoofMat);
             if (lamps.length) {
@@ -1799,7 +1852,7 @@
             const g = chunks.get(key);
             if (!g) return;
             g.traverse((o) => {
-                if (o.isMesh && o.geometry && o.geometry !== poleGeo && o.geometry !== bulbGeo && o.geometry !== trunkGeo && o.geometry !== crownGeo) {
+                if (o.isMesh && o.geometry && o.geometry !== poleGeo && o.geometry !== signPoleGeo && o.geometry !== signDiscGeo && o.geometry !== bulbGeo && o.geometry !== trunkGeo && o.geometry !== crownGeo) {
                     o.geometry.dispose();
                 }
             });
@@ -1997,6 +2050,9 @@
         let wrongT = 0;
         let recklessT = 0;
         let redCd = 0;
+        let overT = 0;
+        let limCd = 0;
+        let speedLim = 0;
         let lastSig = { n: -1, d: 1e9 };
         let smoothT = 0;
         let alarmT = 0;
@@ -2718,6 +2774,19 @@
                     toast(`Strike ${strikes}/3`);
                 }
             }
+            // speed limit: 20 km/h over it for three seconds is a fine (50% more if a police unit sees it)
+            speedLim = q.edge >= 0 && q.surf !== 'off' ? LIMIT[ecls[q.edge]] : 0;
+            limCd -= dt;
+            {
+                const kmhNow = Math.abs(car.v) * 3.6;
+                if (speedLim && kmhNow > speedLim + 20) overT += dt;
+                else overT = Math.max(0, overT - dt * 2);
+                if (overT > 3 && limCd <= 0) {
+                    overT = 0;
+                    limCd = 25;
+                    fine(150, `speeding (limit ${speedLim})`);
+                }
+            }
             // red lights: crossing the stop line of a junction while your light is red is a fine
             redCd -= dt;
             if (q.edge >= 0 && sigMap.size) {
@@ -2845,6 +2914,7 @@
         function restartGame() {
             shiftLeft = SHIFT_HOURS;
             shiftDone = false;
+            aSm = 0;
             pullT = 0;
             pullGrace = 0;
             batt = 100;
@@ -3350,6 +3420,7 @@
             }
             car.odo += dist;
         }
+        let aSm = 0; // smoothed longitudinal acceleration (m/s²)
         let gasP = 0; // accelerator pedal position 0..1
         let brkP = 0; // brake pedal position 0..1
         function driveManual(dt) {
@@ -3370,16 +3441,30 @@
             brkP += ((down ? 1 : 0) - brkP) * Math.min(1, dt * (down ? 7 : 8));
             let v = car.v;
             const VMAX = 160 / 3.6; // GWM ORA 03: 160 km/h
-            const BRK = 36;
-            if (hand) v = v > 0 ? Math.max(0, v - BRK * dt) : Math.min(0, v + BRK * dt);
-            else if (down && v > 0.4) v = Math.max(0, v - BRK * brkP * dt); // brake wins over gas
-            else if (down) v -= 9 * brkP * dt; // stopped: reverse
+            const vCap = batt < 10 ? 14 : VMAX; // low battery: limp mode
+            // Electric drivetrain: constant torque up to ~56 km/h, then constant power; drag grows with v²;
+            // lifting off the pedal regenerates (one-pedal feel); the brake pedal blends regen and friction brakes.
+            let aT = 0; // target acceleration, m/s²
+            if (hand) aT = v > 0 ? -9 : v < 0 ? 9 : 0;
+            else if (down && v > 0.4) aT = -(1.2 + 7.5 * brkP);
+            else if (down) aT = -2.2 * brkP; // stopped: reverse
             else {
-                v += 11 * gasP * (1 - Math.max(0, v) / (VMAX * 1.04)) * dt; // pull fades towards top speed
-                v -= v * 0.3 * (1 - gasP) * dt; // inertia: it keeps rolling when you lift off the pedal
+                aT = Math.min(4.0, 62 / Math.max(v, 1)) * gasP; // torque limit, then power limit
+                if (v > 0.5) aT -= (1 - gasP) * 0.6 * Math.min(1, v / 5); // regen on lift-off
             }
-            v = clamp(v, -8, batt < 10 ? 14 : VMAX); // low battery: limp mode
-            batt = Math.max(0, batt - Math.abs(v) * dt * 0.0105); // ORA battery: roughly 9 km per charge in game scale
+            if (v > 0.5) aT -= 0.00076 * v * v + 0.1; // air drag + rolling resistance
+            else if (v < -0.5) aT += 0.00076 * v * v + 0.1;
+            if (v >= vCap && aT > 0) aT = 0;
+            // jerk limit: the car builds torque smoothly and eases off just as smoothly
+            aSm += clamp(aT - aSm, -14 * dt, 7 * dt);
+            v += aSm * dt;
+            if ((hand || down) && car.v > 0 && v < 0) {
+                v = 0; // braking never throws the car into reverse
+                aSm = 0;
+            }
+            v = clamp(v, -8, Math.max(vCap, v > vCap ? Math.max(vCap, car.v - 6 * dt) : vCap));
+            batt = Math.max(0, batt - Math.abs(v) * dt * 0.0105 * (0.7 + 0.3 * Math.max(0, aSm) / 4)); // ORA battery: roughly 9 km per charge in game scale
+            if (aSm < -0.5 && v > 1) batt = Math.min(100, batt + -aSm * v * dt * 0.0006); // regen gives a little back
             if (batt < 20 && !battWarn1) {
                 battWarn1 = true;
                 toast(tr('battLow'));
@@ -3638,7 +3723,9 @@
         hud.innerHTML =
             '<div class="ubr-score"><span>EARNINGS · MXN</span><b>$0</b><small>0 trips</small><small class="ubr-safety"></small></div>' +
             '<div class="ubr-zone"><span>ZONE</span><b>—</b><em></em><small class="ubr-clock"></small></div>' +
-            '<div class="ubr-cams"><div class="ubr-cam"><div class="ubr-cam-head"><i></i>FRONT CAM · UBR-01</div>' +
+            '<div class="ubr-cams ubr-deck"><div class="ubr-cam front"><div class="ubr-cam-head"><i></i><span class="ubr-cam-title">FRONT CAM · UBR-01</span>' +
+            '<span class="ubr-pax-nav"><button type="button" class="ubr-pn" data-d="-1" aria-label="Previous card">‹</button>' +
+            '<span class="ubr-pn-dots"></span><button type="button" class="ubr-pn" data-d="1" aria-label="Next card">›</button></span></div>' +
             '<canvas class="ubr-cam-canvas" width="190" height="150"></canvas>' +
             '<div class="ubr-cam-cap"><b></b><span></span></div></div>' +
             '<div class="ubr-cam ubr-pax"><div class="ubr-cam-head"><i></i><span class="ubr-pax-title">PASSENGERS</span>' +
@@ -3673,7 +3760,7 @@
             '<button type="button" class="ubr-pedal brake" aria-label="Brake"><i></i><span>BRAKE</span></button>' +
             '<div class="ubr-cluster"><div class="ubr-cluster-top"><span class="ubr-dash-name">GWM ORA 03</span>' +
             '<span class="ubr-gears"><b data-g="P">P</b><b data-g="R">R</b><b data-g="N">N</b><b data-g="D">D</b></span></div>' +
-            '<div class="ubr-cluster-body"><canvas class="ubr-gauge" width="220" height="116"></canvas>' +
+            '<div class="ubr-cluster-body"><canvas class="ubr-gauge" width="220" height="116"></canvas><span class="ubr-limit" title="Speed limit"><b>--</b></span>' +
             '<div class="ubr-speed"><b>0</b><span>km/h</span></div></div>' +
             '<div class="ubr-power"><i class="regen"></i><i class="drive"></i></div>' +
             '<div class="ubr-cluster-bot"><span class="ubr-batt-bar"><i></i></span><span class="ubr-dash-batt"></span><span class="ubr-dash-range"></span></div></div>' +
@@ -3712,19 +3799,30 @@
         const pctx = paxCanvas.getContext('2d');
         const elPaxWho = $('.ubr-pax .ubr-cam-cap b');
         const elPaxText = $('.ubr-pax .ubr-cam-cap span');
-        const elPaxDots = $('.ubr-pn-dots');
-        let paxPage = 0; // 0 = top view of the taxi, 1..3 = one card per rider
+        const elDots = hud.querySelectorAll('.ubr-pn-dots');
+        const camCard = $('.ubr-deck .ubr-cam');
+        const paxCard = $('.ubr-pax');
+        let deck = 0; // 0 = front cam in front; 1 = passengers (top view); 2.. = one card per rider
+        let paxPage = 0; // which passenger card is showing (0 = top view of the taxi)
+        camCard.addEventListener('click', () => {
+            if (!camCard.classList.contains('front')) deck = 0;
+        });
+        paxCard.addEventListener('click', () => {
+            if (!paxCard.classList.contains('front')) deck = 1;
+        });
         const paxFlip = (d) => {
-            paxPage += d;
+            deck += d;
             paxCapKey = '';
         };
         hud.querySelectorAll('.ubr-pn').forEach((b) => b.addEventListener('click', () => paxFlip(+b.dataset.d)));
         {
             let sx = null;
-            paxCanvas.addEventListener('pointerdown', (e) => (sx = e.clientX));
-            paxCanvas.addEventListener('pointerup', (e) => {
-                if (sx !== null && Math.abs(e.clientX - sx) > 24) paxFlip(e.clientX < sx ? 1 : -1);
-                sx = null;
+            [paxCanvas, camCanvas].forEach((cv) => {
+                cv.addEventListener('pointerdown', (e) => (sx = e.clientX));
+                cv.addEventListener('pointerup', (e) => {
+                    if (sx !== null && Math.abs(e.clientX - sx) > 24) paxFlip(e.clientX < sx ? 1 : -1);
+                    sx = null;
+                });
             });
         }
         const elZone = $('.ubr-zone b');
@@ -3739,6 +3837,8 @@
         const gaugeCv = $('.ubr-gauge');
         const gctx = gaugeCv.getContext('2d');
         const gearEls = hud.querySelectorAll('.ubr-gears b');
+        const elLimit = $('.ubr-limit');
+        const elLimitNum = $('.ubr-limit b');
         const elDashRange = $('.ubr-dash-range');
         const elBattBar = $('.ubr-batt-bar i');
         const elPowerDrive = $('.ubr-power .drive');
@@ -4643,8 +4743,13 @@
             const H = paxCanvas.height;
             const n = pass ? Math.min(3, pass.party || 1) : 0;
             const pages = n ? n + 1 : 1;
-            paxPage = ((paxPage % pages) + pages) % pages;
-            elPaxDots.textContent = pages > 1 ? Array.from({ length: pages }, (_, i) => (i === paxPage ? '●' : '○')).join(' ') : '';
+            const total = pages + 1; // the front cam plus the passenger cards
+            deck = ((deck % total) + total) % total;
+            paxPage = Math.max(0, deck - 1);
+            const dots = Array.from({ length: total }, (_, i) => (i === deck ? '●' : '○')).join(' ');
+            elDots.forEach((e) => (e.textContent = dots));
+            camCard.classList.toggle('front', deck === 0);
+            paxCard.classList.toggle('front', deck !== 0);
             if (paxPage > 0) {
                 drawRiderCard(g, W, H, paxPage - 1, pm);
                 return;
@@ -4897,14 +5002,16 @@
             elSurge.textContent = zone.surge >= 1.2 ? `x${zone.surge.toFixed(1)} demand` : 'normal demand';
             const kmh = Math.abs(car.v) * 3.6;
             elSpeed.textContent = String(Math.round(kmh));
+            elLimitNum.textContent = speedLim ? String(speedLim) : '--';
+            elLimit.classList.toggle('over', !!speedLim && kmh > speedLim + 8);
             drawGauge(kmh);
             const gearNow = car.v < -0.3 ? 'R' : Math.abs(car.v) < 0.3 && gasP < 0.05 ? 'P' : 'D';
             gearEls.forEach((el) => el.classList.toggle('on', el.dataset.g === gearNow));
             elDashRange.textContent = `${Math.round(batt * 3.2)} km`;
             elBattBar.style.width = `${Math.round(batt)}%`;
             elBattBar.parentNode.classList.toggle('low', batt < 20);
-            elPowerDrive.style.width = `${(gasP * 50).toFixed(1)}%`;
-            elPowerRegen.style.width = `${(brkP * 50).toFixed(1)}%`;
+            elPowerDrive.style.width = `${(clamp(aSm / 4, 0, 1) * 50).toFixed(1)}%`;
+            elPowerRegen.style.width = `${(clamp(-aSm / 6, 0, 1) * 50).toFixed(1)}%`;
             const clk = clockText();
             elPhoneTime.textContent = clk;
             elScreenTime.textContent = clk;
@@ -5938,7 +6045,7 @@
             set('.ubr-mapbtn', `${tr('map')} <kbd>M</kbd>`);
             set('.ubr-decline', `${tr('decline')} <kbd>X</kbd>`);
             set('.ubr-accept', `${tr('accept')} <kbd>Enter</kbd>`);
-            set('.ubr-cam-head', `<i></i>${tr('camHead')}`);
+            set('.ubr-cam-title', tr('camHead'));
             set('.ubr-press .k', tr('press'), titleEl);
             set('.ubr-press .t', tr('tap'), titleEl);
             set('.ubr-keys', tr('keys'), titleEl);

@@ -1286,3 +1286,67 @@ html.ascii-touch .ubr-modes {
     bottom: 150px;
     right: 14px;
 }
+/* speed limit sign on the instrument cluster */
+.ubr-limit {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 4px solid #d42a2a;
+    border-radius: 50%;
+    background: #f4f4f4;
+    color: #111;
+}
+.ubr-limit b {
+    font:
+        800 12px 'DM Sans',
+        sans-serif;
+}
+.ubr-limit.over {
+    animation: ubr-limit-blink 0.5s steps(2) infinite;
+}
+@keyframes ubr-limit-blink {
+    50% {
+        background: #ffd1d1;
+        box-shadow: 0 0 10px #ff4d57;
+    }
+}
+/* card deck: the card in turn faces front, the other waits behind it, tilted, like the blog carousel */
+.ubr-deck {
+    display: block;
+    width: 262px;
+    height: 232px;
+    perspective: 900px;
+}
+.ubr-deck .ubr-cam {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 15% 50%;
+    transition:
+        transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+        filter 0.45s,
+        box-shadow 0.45s;
+}
+.ubr-deck .ubr-cam.front {
+    z-index: 3;
+    transform: translate3d(0, 0, 0) rotateY(0) scale(1);
+    filter: none;
+}
+.ubr-deck .ubr-cam:not(.front) {
+    z-index: 2;
+    transform: translate3d(64px, -10px, -90px) rotateY(-24deg) scale(0.94);
+    filter: brightness(0.6) saturate(0.85);
+    cursor: pointer;
+}
+.ubr-deck .ubr-cam:not(.front):hover {
+    filter: brightness(0.8);
+}
+@media (min-height: 1000px) {
+.ubr-deck {
+        flex-direction: row;
+    }
+}
