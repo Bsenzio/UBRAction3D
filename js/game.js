@@ -616,6 +616,8 @@
         let ecls;
         let eone;
         let eflag;
+        let sigMap = new Map(); // junction node -> traffic light data
+        let sigCell = new Map(); // spatial index of the signalised junctions
         let ebr = new Float32Array(0); // bridge deck lift (m) per edge, 0 = on the ground
         let ebrS = new Uint8Array(0); // 1 when the start / end of a bridge edge joins another bridge edge (a continuous viaduct)
         let ebrE = new Uint8Array(0);
@@ -825,8 +827,55 @@
                 eg0[k] = terrainY(p[0], p[1]);
                 eg1[k] = terrainY(p[2 * np2 - 2], p[2 * np2 - 1]);
             }
+            buildSignals();
         }
 
+        // Big crossings get traffic lights: two phases, each approach belongs to one of them
+        function buildSignals() {
+            const inc = new Map();
+            for (let k = 0; k < ea.length; k++) {
+                if (eflag[k] & 2 || ecls[k] > 5 || ebr[k] > 0) continue;
+                for (const n of [ea[k], eb[k]]) {
+                    let a = inc.get(n);
+                    if (!a) inc.set(n, (a = []));
+                    a.push(k);
+                }
+            }
+            sigMap = new Map();
+            sigCell = new Map();
+            for (const [n, list] of inc) {
+                if (list.length < 3) continue;
+                let major = 0;
+                let mid = 0;
+                let minK = list[0];
+                for (const k of list) {
+                    if (ecls[k] <= 3) major++;
+                    if (ecls[k] <= 4) mid++;
+                    if (ecls[k] < ecls[minK]) minK = k;
+                }
+                if (!(ecls[minK] <= 2 && major >= 3)) continue; // only the big crossings (about a thousand in the metro area)
+                const dirOf = (k) => {
+                    const p = epts[k];
+                    const np = p.length / 2;
+                    return ea[k] === n ? [p[2] - p[0], p[3] - p[1]] : [p[2 * np - 4] - p[2 * np - 2], p[2 * np - 3] - p[2 * np - 1]];
+                };
+                const r = dirOf(minK);
+                const rl = Math.hypot(r[0], r[1]) || 1;
+                const sig = { n, x: NXs[n], z: NZs[n], off: (n * 37) % 44, g: new Map(), dirs: [], hw: ROAD_W[ecls[minK]] / 2 };
+                for (const k of list) {
+                    const d = dirOf(k);
+                    const l = Math.hypot(d[0], d[1]) || 1;
+                    const cos = (d[0] * r[0] + d[1] * r[1]) / (l * rl);
+                    sig.g.set(k, Math.abs(cos) >= 0.7071 ? 0 : 1);
+                    sig.dirs.push({ k, dx: d[0] / l, dz: d[1] / l, hw: ROAD_W[ecls[k]] / 2 });
+                }
+                sigMap.set(n, sig);
+                const ck = cellKey(Math.floor(sig.x / CELL), Math.floor(sig.z / CELL));
+                let ca = sigCell.get(ck);
+                if (!ca) sigCell.set(ck, (ca = []));
+                ca.push(sig);
+            }
+        }
         function elevAt(x, z) {
             const T = TERR;
             if (!T) return Y0;
@@ -1911,6 +1960,8 @@
         let walkT = 0;
         let wrongT = 0;
         let recklessT = 0;
+        let redCd = 0;
+        let lastSig = { n: -1, d: 1e9 };
         let smoothT = 0;
         let alarmT = 0;
         let crashCd = 0;
@@ -1975,22 +2026,181 @@
 
         /* ---------- other cars, with colliders (they follow the real road graph) ---------- */
         const TRAFFIC_COLORS = ['#c94b4b', '#4b7bc9', '#d9c14a', '#6bbf6b', '#b0b8c4', '#8a63c9', '#e08a3c', '#e6e6e6'];
-        const trafficBody = new THREE.BoxGeometry(4.2, 0.95, 1.85);
-        const trafficCabin = new THREE.BoxGeometry(2.2, 0.8, 1.65);
+        // Mexican street mix: sedans, pickups ("trocas"), combis, city buses, cargo trucks, tractor-trailers and motorbikes
+        const VEH = {
+            car: { len: 4.2, wid: 1.85, h: 1.9, vm: 1, acc: 5, w: 15, maxCls: 6 },
+            pickup: { len: 5.2, wid: 2.0, h: 2.0, vm: 0.95, acc: 4.5, w: 6, maxCls: 6 },
+            combi: { len: 4.9, wid: 1.95, h: 2.1, vm: 0.9, acc: 4, w: 3, maxCls: 5 },
+            bus: { len: 10.5, wid: 2.55, h: 3.2, vm: 0.75, acc: 2.6, w: 3, maxCls: 4 },
+            cargo: { len: 8.6, wid: 2.5, h: 3.2, vm: 0.8, acc: 3, w: 3, maxCls: 4 },
+            trailer: { len: 17, wid: 2.6, h: 3.5, vm: 0.7, acc: 2, w: 2, maxCls: 3 },
+            moto: { len: 2.1, wid: 0.8, h: 1.6, vm: 1.1, acc: 6, w: 2, maxCls: 6 },
+        };
+        const VEH_COLORS = {
+            car: TRAFFIC_COLORS,
+            pickup: ['#e8e8e8', '#b0b8c4', '#c94b4b', '#3b5f93', '#2f2f35'],
+            combi: ['#e8e8e8', '#e6d98a', '#9fc4e6'],
+            bus: ['#3c8d5a', '#e8e8e8', '#d9a43a', '#c94b4b'],
+            cargo: ['#e8e8e8', '#c94b4b', '#4b7bc9', '#d9c14a'],
+            trailer: ['#e8e8e8', '#c94b4b', '#4b7bc9', '#e08a3c', '#3c8d5a'],
+            moto: ['#2f2f35', '#c94b4b', '#d9c14a'],
+        };
         const trafficLamp = new THREE.BoxGeometry(0.12, 0.28, 0.4);
-        const traffic = [];
-        for (let i = 0; i < 34; i++) {
-            const color = TRAFFIC_COLORS[i % TRAFFIC_COLORS.length];
+        const glassMat = mat('#1d2a3a');
+        const darkMat = mat('#16191f');
+        // every vehicle faces +x; its centre is the origin
+        function buildVehicle(type, color) {
             const g = new THREE.Group();
-            add(g, trafficBody, mat(color, { emissive: color, emissiveIntensity: 0.3 }), 0, 0.78, 0);
-            add(g, trafficCabin, mat('#1d2a3a'), -0.2, 1.55, 0);
-            [-0.62, 0.62].forEach((z) => {
-                add(g, trafficLamp, glow('#ffe9a8', 1.2), 2.12, 0.9, z);
-                add(g, trafficLamp, glow('#ff4d57', 1.1), -2.12, 0.9, z);
+            const body = mat(color, { emissive: color, emissiveIntensity: 0.3 });
+            const box = (w, h, d, m, x, y, z) => add(g, new THREE.BoxGeometry(w, h, d), m, x, y, z);
+            const lamps = (x, y, z) => {
+                add(g, trafficLamp, glow('#ffe9a8', 1.2), x, y, z);
+                add(g, trafficLamp, glow('#ffe9a8', 1.2), x, y, -z);
+            };
+            const tails = (x, y, z) => {
+                add(g, trafficLamp, glow('#ff4d57', 1.1), x, y, z);
+                add(g, trafficLamp, glow('#ff4d57', 1.1), x, y, -z);
+            };
+            const L = VEH[type].len;
+            if (type === 'car') {
+                box(4.2, 0.95, 1.85, body, 0, 0.78, 0);
+                box(2.2, 0.8, 1.65, glassMat, -0.2, 1.55, 0);
+                lamps(2.12, 0.9, 0.62);
+                tails(-2.12, 0.9, 0.62);
+            } else if (type === 'pickup') {
+                box(5.2, 0.7, 2.0, body, 0, 0.85, 0);
+                box(1.9, 0.9, 1.85, body, 1.0, 1.65, 0);
+                box(1.5, 0.55, 1.88, glassMat, 1.15, 1.75, 0);
+                box(2.6, 0.5, 0.12, body, -1.3, 1.45, 0.95);
+                box(2.6, 0.5, 0.12, body, -1.3, 1.45, -0.95);
+                box(0.12, 0.5, 1.9, body, -2.55, 1.45, 0);
+                lamps(2.62, 0.95, 0.75);
+                tails(-2.62, 0.95, 0.75);
+            } else if (type === 'combi') {
+                box(4.9, 1.35, 1.95, body, 0, 1.0, 0);
+                box(4.2, 0.7, 1.97, glassMat, -0.2, 1.75, 0);
+                box(4.7, 0.12, 1.9, body, -0.1, 2.12, 0);
+                lamps(2.47, 0.95, 0.7);
+                tails(-2.47, 0.95, 0.7);
+            } else if (type === 'bus') {
+                box(10.5, 2.5, 2.55, body, 0, 1.75, 0);
+                box(9.4, 0.85, 2.58, glassMat, -0.3, 2.35, 0);
+                box(10.3, 0.15, 2.4, mat('#e8e8e8'), 0, 3.05, 0);
+                lamps(5.27, 0.95, 0.95);
+                tails(-5.27, 0.95, 0.95);
+            } else if (type === 'cargo') {
+                box(8.6, 0.5, 2.3, darkMat, 0, 0.75, 0);
+                box(2.3, 1.9, 2.4, body, 3.1, 1.95, 0);
+                box(1.5, 0.8, 2.42, glassMat, 3.5, 2.35, 0);
+                box(5.9, 2.6, 2.5, mat('#e8e8e8', { emissive: '#e8e8e8', emissiveIntensity: 0.25 }), -1.3, 2.3, 0);
+                lamps(4.27, 1.0, 0.85);
+                tails(-4.27, 1.0, 0.85);
+            } else if (type === 'trailer') {
+                box(17, 0.5, 2.3, darkMat, 0, 0.75, 0);
+                box(3.0, 2.2, 2.5, body, 6.9, 2.1, 0);
+                box(1.7, 0.9, 2.52, glassMat, 7.5, 2.6, 0);
+                box(12.6, 2.75, 2.55, mat(color, { emissive: color, emissiveIntensity: 0.22 }), -1.7, 2.45, 0);
+                lamps(8.47, 1.0, 0.9);
+                tails(-8.47, 1.0, 0.9);
+            } else {
+                box(2.0, 0.55, 0.4, body, 0, 0.7, 0);
+                box(0.55, 0.7, 0.45, glassMat, -0.1, 1.2, 0);
+                box(0.3, 0.3, 0.3, mat('#d8b38c'), -0.1, 1.7, 0);
+                lamps(1.02, 0.85, 0.0);
+                tails(-1.02, 0.85, 0.0);
+            }
+            return g;
+        }
+        const traffic = [];
+        {
+            const kinds = [];
+            Object.keys(VEH).forEach((t) => {
+                for (let i = 0; i < VEH[t].w; i++) kinds.push(t);
+            });
+            const rr = mulberry32(2026);
+            for (let i = kinds.length - 1; i > 0; i--) {
+                const j = Math.floor(rr() * (i + 1));
+                [kinds[i], kinds[j]] = [kinds[j], kinds[i]];
+            }
+            kinds.forEach((type, i) => {
+                const pal = VEH_COLORS[type];
+                const color = pal[i % pal.length];
+                const g = buildVehicle(type, color);
+                g.visible = false;
+                scene.add(g);
+                traffic.push({ mesh: g, type, color, len: VEH[type].len, wid: VEH[type].wid, active: false, k: 0, dir: 0, u: 0, x: 0, z: 0, fx: 1, fz: 0, v: 0, hold: 0, yaw: 0 });
+            });
+        }
+        /* ---------- traffic lights: 44 s cycle, two phases; heads are a pool placed at the junctions near the taxi ---------- */
+        const SIG_CYCLE = 44;
+        // 0 green, 1 yellow, 2 red
+        function sigState(sig, g) {
+            const ph = (t + sig.off + g * 22) % SIG_CYCLE;
+            return ph < 17 ? 0 : ph < 20 ? 1 : 2;
+        }
+        const LAMP_OF_STATE = [2, 1, 0]; // red on top, yellow, green at the bottom
+        const SIG_COLORS = ['#ff3b3b', '#ffc84d', '#43ff8a'];
+        const headPoleGeo = new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6).translate(0, 2.6, 0);
+        const headBoxGeo = new THREE.BoxGeometry(0.5, 1.5, 0.4);
+        const headLampGeo = new THREE.SphereGeometry(0.17, 8, 6);
+        const HEADS = [];
+        for (let i = 0; i < 22; i++) {
+            const g = new THREE.Group();
+            add(g, headPoleGeo, mat('#3a4150'), 0, 0, 0);
+            add(g, headBoxGeo, mat('#101318'), 0, 5.0, 0);
+            const lamps = SIG_COLORS.map((c, j) => {
+                const m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.1 });
+                const mesh = new THREE.Mesh(headLampGeo, m);
+                mesh.position.set(0, 5.45 - j * 0.45, 0.22);
+                g.add(mesh);
+                return m;
             });
             g.visible = false;
             scene.add(g);
-            traffic.push({ mesh: g, active: false, k: 0, dir: 0, u: 0, x: 0, z: 0, fx: 1, fz: 0, v: 0, hold: 0, yaw: 0 });
+            HEADS.push({ g, lamps, sig: null, dI: null });
+        }
+        let sigTick = 0;
+        function updateSignals(dt) {
+            if (!MAP.ready || !sigMap.size) return;
+            sigTick -= dt;
+            if (sigTick <= 0) {
+                sigTick = 0.5;
+                const cand = [];
+                const cx = Math.floor(car.x / CELL);
+                const cz = Math.floor(car.z / CELL);
+                for (let ox = -3; ox <= 3; ox++) {
+                    for (let oz = -3; oz <= 3; oz++) {
+                        const arr = sigCell.get(cellKey(cx + ox, cz + oz));
+                        if (!arr) continue;
+                        for (const sg of arr) {
+                            const d = Math.hypot(sg.x - car.x, sg.z - car.z);
+                            for (const dI of sg.dirs) cand.push({ sg, dI, d });
+                        }
+                    }
+                }
+                cand.sort((a, b) => a.d - b.d);
+                HEADS.forEach((h, i) => {
+                    const c = cand[i];
+                    if (!c) {
+                        h.sig = null;
+                        h.g.visible = false;
+                        return;
+                    }
+                    const { sg, dI } = c;
+                    h.sig = sg;
+                    h.dI = dI;
+                    const x = sg.x + dI.dx * (dI.hw + 2.5) + dI.dz * (dI.hw + 0.8);
+                    const z = sg.z + dI.dz * (dI.hw + 2.5) - dI.dx * (dI.hw + 0.8);
+                    h.g.position.set(x, terrainY(x, z), z);
+                    h.g.rotation.y = Math.atan2(dI.dx, dI.dz); // the lamps face the traffic that arrives along this road
+                    h.g.visible = true;
+                });
+            }
+            for (const h of HEADS) {
+                if (!h.sig) continue;
+                const lit = LAMP_OF_STATE[sigState(h.sig, h.sig.g.get(h.dI.k))];
+                h.lamps.forEach((m, j) => (m.emissiveIntensity = j === lit ? 1.7 : 0.08));
+            }
         }
         const tp = { x: 0, z: 0, tx: 1, tz: 0 };
         function pointOnEdge(k, s) {
@@ -2037,7 +2247,7 @@
             for (let tries = 0; tries < 14; tries++) {
                 const ang = Math.random() * Math.PI * 2;
                 const dist = 60 + Math.random() * 150;
-                const s = snapRoad(car.x + Math.cos(ang) * dist, car.z + Math.sin(ang) * dist, 40, 6);
+                const s = snapRoad(car.x + Math.cos(ang) * dist, car.z + Math.sin(ang) * dist, 40, VEH[c.type].maxCls);
                 if (!s) continue;
                 const k = s.k;
                 const dir = eone[k] === 1 ? 0 : eone[k] === -1 ? 1 : Math.random() < 0.5 ? 0 : 1;
@@ -2048,7 +2258,7 @@
                 c.hold = 0;
                 trafficPose(c);
                 if (Math.hypot(c.x - car.x, c.z - car.z) < 35) continue;
-                if (traffic.some((o) => o !== c && o.active && Math.hypot(o.x - c.x, o.z - c.z) < 10)) continue;
+                if (traffic.some((o) => o !== c && o.active && Math.hypot(o.x - c.x, o.z - c.z) < 6 + (o.len + c.len) / 2)) continue;
                 c.active = true;
                 c.mesh.visible = true;
                 c.yaw = Math.atan2(-c.fz, c.fx);
@@ -2094,8 +2304,9 @@
                     const dz = o.z - c.z;
                     const along = dx * c.fx + dz * c.fz;
                     const lat = Math.abs(dx * c.fz - dz * c.fx);
-                    if (along > 0 && lat < 1.7 && along - 4.4 < gap) {
-                        gap = along - 4.4;
+                    const lenGap = (c.len + o.len) / 2 + 0.2;
+                    if (along > 0 && lat < 1.7 && along - lenGap < gap) {
+                        gap = along - lenGap;
                         ov = Math.max(0, o.v * (o.fx * c.fx + o.fz * c.fz));
                     }
                 }
@@ -2104,12 +2315,26 @@
                     const dz = car.z - c.z;
                     const along = dx * c.fx + dz * c.fz;
                     const lat = Math.abs(dx * c.fz - dz * c.fx);
-                    if (along > 0 && lat < 2 && along - 4.4 < gap) {
-                        gap = along - 4.4;
+                    if (along > 0 && lat < 2 && along - (c.len + 4.2) / 2 - 0.2 < gap) {
+                        gap = along - (c.len + 4.2) / 2 - 0.2;
                         ov = Math.max(0, car.v * (Math.cos(car.th) * c.fx - Math.sin(car.th) * c.fz));
                     }
                 }
-                const free = Math.max(3, ROAD_V[ecls[c.k]] * (1 - 0.65 * cong));
+                {
+                    const sg = sigMap.size ? sigMap.get(c.dir === 0 ? eb[c.k] : ea[c.k]) : null;
+                    const gp = sg ? sg.g.get(c.k) : undefined;
+                    if (gp !== undefined) {
+                        const stt = sigState(sg, gp);
+                        const toLine = elen[c.k] - c.u - c.len / 2 - (sg.hw + 1.5); // front bumper to the stop line
+                        if (stt !== 0 && toLine > -2 && !(stt === 1 && toLine < (c.v * c.v) / 10)) {
+                            if (toLine + 4.5 < gap) {
+                                gap = toLine + 4.5;
+                                ov = 0;
+                            }
+                        }
+                    }
+                }
+                const free = Math.max(3, ROAD_V[ecls[c.k]] * VEH[c.type].vm * (1 - 0.65 * cong));
                 let target = free;
                 if (c.hold > 0) {
                     c.hold -= dt;
@@ -2117,7 +2342,7 @@
                 } else if (gap < 16) {
                     target = gap < 4.5 ? 0 : Math.min(target, ov + (gap - 4.5) * 0.5);
                 }
-                c.v += clamp(target - c.v, -14 * dt, 5 * dt);
+                c.v += clamp(target - c.v, -14 * dt, VEH[c.type].acc * dt);
                 c.u += c.v * dt;
                 if (c.u >= elen[c.k]) {
                     // end of this road segment: take one of the roads that leave the junction
@@ -2221,12 +2446,14 @@
             const fx = Math.cos(car.th);
             const fz = -Math.sin(car.th);
             for (const c of traffic) {
-                if (!c.active || Math.hypot(c.x - car.x, c.z - car.z) > 6) continue;
+                if (!c.active || Math.hypot(c.x - car.x, c.z - car.z) > 6 + c.len / 2) continue;
+                const half = c.len / 2 - 0.9;
+                const rad = 1.0 + c.wid / 2 + 0.1;
                 for (const a of [-1.2, 1.2]) {
-                    for (const b of [-1.2, 1.2]) {
+                    for (let b = -half; b <= half + 0.01; b += Math.max(1.2, half / 3)) {
                         const ax = car.x + fx * a;
                         const az = car.z + fz * a;
-                        if (Math.hypot(ax - (c.x + c.fx * b), az - (c.z + c.fz * b)) < 2) {
+                        if (Math.hypot(ax - (c.x + c.fx * b), az - (c.z + c.fz * b)) < rad) {
                             crash(c);
                             return;
                         }
@@ -2355,6 +2582,25 @@
                 }
             }
             wrongT = wrong ? wrongT + dt : Math.max(0, wrongT - dt * 2);
+            // red lights: crossing the stop line of a junction while your light is red is a fine
+            redCd -= dt;
+            if (q.edge >= 0 && sigMap.size) {
+                let sg = null;
+                for (const cand of [sigMap.get(ea[q.edge]), sigMap.get(eb[q.edge])]) {
+                    if (cand && (!sg || Math.hypot(cand.x - car.x, cand.z - car.z) < Math.hypot(sg.x - car.x, sg.z - car.z))) sg = cand;
+                }
+                if (sg && Math.hypot(sg.x - car.x, sg.z - car.z) < 30) {
+                    const gp = sg.g.get(q.edge);
+                    const d = Math.hypot(sg.x - car.x, sg.z - car.z);
+                    if (lastSig.n !== sg.n) lastSig = { n: sg.n, d: 1e9 };
+                    if (gp !== undefined && lastSig.d > sg.hw + 2 && d <= sg.hw + 2 && car.v > 2 && sigState(sg, gp) === 2 && redCd <= 0) {
+                        redCd = 8;
+                        fine(300, 'ran a red light');
+                        raise(tr('redLight'));
+                    }
+                    lastSig.d = d;
+                }
+            }
             if (walkT > 0.35) raise('⚠ YOU ARE ON THE SIDEWALK');
             else if (wrongT > 0.5) raise('⚠ WRONG WAY');
             if (walkT > 3) {
@@ -2485,7 +2731,7 @@
             en: {
                 press: 'PRESS SPACE BAR TO PLAY', tap: 'TAP TO PLAY', skipK: 'SKIP · SPACE', skipT: 'TAP TO SKIP ▸',
                 earn: 'EARNINGS · MXN', map: 'MAP', sndOn: 'SOUND ON', sndOff: 'SOUND OFF', decline: 'Decline', accept: 'Accept',
-                online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', camHead: 'FRONT CAM · UBR-01', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
+                online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', redLight: '⚠ RED LIGHT', camHead: 'FRONT CAM · UBR-01', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
                 keys: '<b>W</b>/<b>↑</b> / <b>RT</b> accelerate &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> brake &amp; reverse &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / stick steer &nbsp;·&nbsp; <b>SPACE</b> handbrake<br/><b>O</b> online / offline &nbsp;·&nbsp; <b>ENTER</b> accept &nbsp;·&nbsp; <b>X</b> decline &nbsp;·&nbsp; <b>M</b> city map &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> next song &nbsp;·&nbsp; <b>G</b> graphics (ASCII / Doom)<br/>Earn the shift goal before time runs out. Go online, pick riders up at the glowing markers, follow the GPS, mind the one-way arrows, and watch the battery.<br/><small>Map data © OpenStreetMap contributors</small>',
                 hintK: '<kbd>W</kbd> gas &nbsp; <kbd>S</kbd> brake &nbsp; <kbd>O</kbd> online &nbsp; <kbd>M</kbd> map &nbsp; <kbd>Enter</kbd> accept &nbsp; <kbd>X</kbd> decline &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Space</kbd> handbrake',
                 hintP: '<kbd>Stick</kbd> steer &nbsp; <kbd>RT</kbd> gas &nbsp; <kbd>LT</kbd> brake &nbsp; <kbd>A</kbd> accept &nbsp; <kbd>B</kbd> decline &nbsp; <kbd>Y</kbd> online &nbsp; <kbd>X</kbd> handbrake &nbsp; <kbd>Start</kbd> map &nbsp; <kbd>D-pad</kbd> radio',
@@ -2499,7 +2745,7 @@
             es: {
                 press: 'PRESIONA ESPACIO PARA JUGAR', tap: 'TOCA PARA JUGAR', skipK: 'SALTAR · ESPACIO', skipT: 'TOCA PARA SALTAR ▸',
                 earn: 'GANANCIAS · MXN', map: 'MAPA', sndOn: 'SONIDO SÍ', sndOff: 'SONIDO NO', decline: 'Rechazar', accept: 'Aceptar',
-                online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', camHead: 'CÁMARA FRONTAL · UBR-01', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
+                online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', redLight: '⚠ SEMÁFORO EN ROJO', camHead: 'CÁMARA FRONTAL · UBR-01', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
                 keys: '<b>W</b>/<b>↑</b> / <b>RT</b> acelerar &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> frenar y reversa &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / palanca dirigir &nbsp;·&nbsp; <b>ESPACIO</b> freno de mano<br/><b>O</b> conectar / desconectar &nbsp;·&nbsp; <b>ENTER</b> aceptar &nbsp;·&nbsp; <b>X</b> rechazar &nbsp;·&nbsp; <b>M</b> mapa &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> siguiente canción &nbsp;·&nbsp; <b>G</b> gráficos (ASCII / Doom)<br/>Junta la meta del turno antes de que se acabe el tiempo. Conéctate, recoge pasajeros en las marcas brillantes, sigue el GPS, respeta las flechas de sentido y cuida la batería.<br/><small>Datos del mapa © colaboradores de OpenStreetMap</small>',
                 hintK: '<kbd>W</kbd> acelerar &nbsp; <kbd>S</kbd> frenar &nbsp; <kbd>O</kbd> conectar &nbsp; <kbd>M</kbd> mapa &nbsp; <kbd>Enter</kbd> aceptar &nbsp; <kbd>X</kbd> rechazar &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Espacio</kbd> freno de mano',
                 hintP: '<kbd>Palanca</kbd> dirigir &nbsp; <kbd>RT</kbd> acelerar &nbsp; <kbd>LT</kbd> frenar &nbsp; <kbd>A</kbd> aceptar &nbsp; <kbd>B</kbd> rechazar &nbsp; <kbd>Y</kbd> conectar &nbsp; <kbd>X</kbd> freno de mano &nbsp; <kbd>Start</kbd> mapa &nbsp; <kbd>Cruceta</kbd> radio',
@@ -2513,7 +2759,7 @@
             ja: {
                 press: 'スペースキーでプレイ', tap: 'タップしてプレイ', skipK: 'スキップ · SPACE', skipT: 'タップでスキップ ▸',
                 earn: '収入 · MXN', map: 'マップ', sndOn: 'サウンド ON', sndOff: 'サウンド OFF', decline: '拒否', accept: '承諾',
-                online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', camHead: 'フロントカメラ · UBR-01', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
+                online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', redLight: '⚠ 赤信号', camHead: 'フロントカメラ · UBR-01', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
                 keys: '<b>W</b>/<b>↑</b> / <b>RT</b> アクセル &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> ブレーキ・バック &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / スティック ハンドル &nbsp;·&nbsp; <b>SPACE</b> サイドブレーキ<br/><b>O</b> オンライン切替 &nbsp;·&nbsp; <b>ENTER</b> 承諾 &nbsp;·&nbsp; <b>X</b> 拒否 &nbsp;·&nbsp; <b>M</b> マップ &nbsp;·&nbsp; <b>T</b> ラジオ &nbsp;·&nbsp; <b>N</b> 次の曲 &nbsp;·&nbsp; <b>G</b> グラフィック (ASCII / Doom)<br/>時間内にシフトの目標を稼ごう。オンラインにして光るマーカーで乗客を乗せ、GPSに従い、一方通行の矢印を守り、バッテリーに注意。<br/><small>地図データ © OpenStreetMap contributors</small>',
                 hintK: '<kbd>W</kbd> アクセル &nbsp; <kbd>S</kbd> ブレーキ &nbsp; <kbd>O</kbd> オンライン &nbsp; <kbd>M</kbd> マップ &nbsp; <kbd>Enter</kbd> 承諾 &nbsp; <kbd>X</kbd> 拒否 &nbsp; <kbd>T</kbd> ラジオ &nbsp; <kbd>Space</kbd> サイドブレーキ',
                 hintP: '<kbd>スティック</kbd> ハンドル &nbsp; <kbd>RT</kbd> アクセル &nbsp; <kbd>LT</kbd> ブレーキ &nbsp; <kbd>A</kbd> 承諾 &nbsp; <kbd>B</kbd> 拒否 &nbsp; <kbd>Y</kbd> オンライン &nbsp; <kbd>X</kbd> サイドブレーキ &nbsp; <kbd>Start</kbd> マップ &nbsp; <kbd>十字キー</kbd> ラジオ',
@@ -3193,6 +3439,7 @@
                 service(h);
             }
             updateTraffic(dt);
+            updateSignals(dt);
             updatePeds(dt);
             cam.shake = Math.max(0, cam.shake - dt);
             cam.flash = Math.max(0, cam.flash - dt);
@@ -4779,26 +5026,47 @@
             return t;
         }
         const shade = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
-        function carTex(color, front) {
-            return pxTex(`car${color}${front}`, 26, 15, (g) => {
-                g.fillStyle = '#0b0b0e';
-                g.fillRect(2, 12, 5, 3);
-                g.fillRect(19, 12, 5, 3);
-                g.fillStyle = color;
-                g.fillRect(1, 6, 24, 6);
+        function carTex(color, front, type = 'car') {
+            const V = VEH[type] || VEH.car;
+            const px = 6;
+            const w = Math.max(10, Math.round(V.len * px));
+            const h = Math.max(8, Math.round((V.h + 0.4) * px));
+            return pxTex(`veh${type}${color}${front}`, w, h, (g) => {
+                g.fillStyle = '#0b0b0e'; // wheels
+                g.fillRect(1, h - 3, Math.max(3, w * 0.16), 3);
+                g.fillRect(w - 1 - Math.max(3, w * 0.16), h - 3, Math.max(3, w * 0.16), 3);
+                if (type === 'moto') {
+                    g.fillStyle = color;
+                    g.fillRect(1, h * 0.45, w - 2, h * 0.3);
+                    g.fillStyle = '#d8b38c';
+                    g.fillRect(w * 0.35, 1, w * 0.3, h * 0.25);
+                    g.fillStyle = '#16202e';
+                    g.fillRect(w * 0.3, h * 0.28, w * 0.4, h * 0.2);
+                    return;
+                }
+                const bodyTop = type === 'car' ? h * 0.42 : type === 'pickup' ? h * 0.45 : type === 'combi' ? h * 0.15 : h * 0.1;
+                g.fillStyle = type === 'cargo' || type === 'trailer' ? '#e8e8e8' : color;
+                g.fillRect(1, bodyTop, w - 2, h - 3 - bodyTop);
                 g.fillStyle = shade(color, 0.65);
-                g.fillRect(1, 10, 24, 2);
-                g.fillStyle = color;
-                g.fillRect(4, 1, 18, 6);
-                g.fillStyle = '#16202e';
-                g.fillRect(6, 2, 14, 4);
-                g.fillStyle = '#5d7893';
-                g.fillRect(6, 2, 14, 1);
+                g.fillRect(1, h - 6, w - 2, 3);
+                if (type === 'cargo' || type === 'trailer') {
+                    g.fillStyle = color; // cab
+                    g.fillRect(front ? 1 : w - Math.round(w * 0.2) - 1, h * 0.35, Math.round(w * 0.2), h * 0.55);
+                    g.fillStyle = '#16202e';
+                    g.fillRect(front ? 3 : w - Math.round(w * 0.2) + 1, h * 0.42, Math.round(w * 0.14), h * 0.18);
+                    g.fillStyle = shade(color, 0.8);
+                    g.fillRect(Math.round(w * 0.25), h * 0.2, Math.round(w * 0.5), 2);
+                } else {
+                    g.fillStyle = '#16202e'; // windows
+                    const wy = type === 'car' ? 2 : bodyTop + 2;
+                    const wh = type === 'car' ? h * 0.36 : Math.max(3, h * 0.28);
+                    g.fillRect(Math.round(w * 0.2), wy, Math.round(w * 0.6), wh);
+                    g.fillStyle = '#5d7893';
+                    g.fillRect(Math.round(w * 0.2), wy, Math.round(w * 0.6), 1);
+                }
                 g.fillStyle = front ? '#fff2a8' : '#ff3b44';
-                g.fillRect(2, 7, 4, 2);
-                g.fillRect(20, 7, 4, 2);
-                g.fillStyle = '#d8d8d8';
-                g.fillRect(10, 9, 6, 2);
+                g.fillRect(2, h - 8, 3, 2);
+                g.fillRect(w - 5, h - 8, 3, 2);
             });
         }
         function personTex(color) {
@@ -4859,9 +5127,9 @@
                 c.mesh.visible = false;
                 live.add(c);
                 const front = c.fx * camFx + c.fz * camFz < 0;
-                const col = TRAFFIC_COLORS[traffic.indexOf(c) % TRAFFIC_COLORS.length];
-                const sp = spriteOf(c, carTex(col, front), 4.4, 2.54);
-                sp.position.set(c.mesh.position.x, c.mesh.position.y + 1.2, c.mesh.position.z);
+                const V = VEH[c.type];
+                const sp = spriteOf(c, carTex(c.color, front, c.type), V.len, V.h + 0.4);
+                sp.position.set(c.mesh.position.x, c.mesh.position.y + (V.h + 0.4) / 2 - 0.1, c.mesh.position.z);
                 sp.material.color.setScalar(dim);
             }
             peds.forEach((p) => person(p, p.mesh, true, p.hit > 0));
