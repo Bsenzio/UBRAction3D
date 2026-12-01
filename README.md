@@ -16,7 +16,7 @@ Gamepad: stick steers · `RT` gas · `LT` brake · `A` accept · `B` decline · 
 Touch: on-screen buttons. The interface follows your browser language (EN / ES / JA).
 
 ## Data and credits
-- Roads, buildings and street names: © OpenStreetMap contributors (ODbL), processed into `assets/map/`.
+- Roads and street names: © OpenStreetMap contributors (ODbL). Building footprints: © Overture Maps Foundation (merging OpenStreetMap, Microsoft ML Buildings and Google Open Buildings). Both are processed into `assets/map/`.
 - Terrain: SRTM elevation.
 - Character art: AI-generated, owned by the author.
 - Music: streamed from the portfolio site.

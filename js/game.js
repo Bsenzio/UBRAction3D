@@ -634,7 +634,11 @@
         let TERR = null;
         let OSMB = []; // OSM buildings: { h, pts: Float32Array [x,z,...], cx, cz }
         let bChunk; // chunk -> OSM building indices
-        let bHash; // 24 m hash of OSM building centres
+        let bHash; // 24 m hash of building centres
+        const bTiles = new Map(); // 2 km building tiles: 'loading' | 'ready'
+        let bIndex = {};
+        let bTileSize = 2048;
+        let bCount = 0;
         let gCost;
         let gFrom;
         let gSeen;
@@ -644,7 +648,7 @@
 
         let roadNames = [];
         let enm = new Int32Array(0);
-        function decodeMap(roads, blds, terr) {
+        function decodeMap(roads, terr) {
             const n = roads.n;
             const nn = n.length / 2;
             NXs = new Float32Array(nn);
@@ -744,45 +748,11 @@
             gCost = new Float32Array(nn);
             gFrom = new Int32Array(nn);
             gSeen = new Int32Array(nn);
-            // buildings
-            const B = blds.b;
+            // buildings stream in per tile (see loadBTile)
             OSMB = [];
             bChunk = new Map();
             bHash = new Map();
-            for (let i = 0; i < B.length; ) {
-                const h = B[i] / 2;
-                const np = B[i + 1];
-                let x = B[i + 2] / 10;
-                let z = B[i + 3] / 10;
-                const pts = new Float32Array(np * 2);
-                pts[0] = x;
-                pts[1] = z;
-                let sx = x;
-                let sz = z;
-                let px = B[i + 2];
-                let pz = B[i + 3];
-                for (let j = 1; j < np; j++) {
-                    px += B[i + 4 + 2 * (j - 1)];
-                    pz += B[i + 5 + 2 * (j - 1)];
-                    x = px / 10;
-                    z = pz / 10;
-                    pts[2 * j] = x;
-                    pts[2 * j + 1] = z;
-                    sx += x;
-                    sz += z;
-                }
-                i += 4 + 2 * (np - 1);
-                const cx = sx / np;
-                const cz = sz / np;
-                const idx = OSMB.length;
-                OSMB.push({ h, pts, cx, cz });
-                const ck = chunkKey(Math.floor(cx / CH), Math.floor(cz / CH));
-                let ba = bChunk.get(ck);
-                if (!ba) bChunk.set(ck, (ba = []));
-                ba.push(idx);
-                const hk = cellKey(Math.floor(cx / 24), Math.floor(cz / 24));
-                bHash.set(hk, (bHash.get(hk) || 0) + 1);
-            }
+            bTiles.clear();
             TERR = terr;
             TERR.z = Int16Array.from(terr.z);
             // bridges: edges tagged bridge=* are grouped into chains (a viaduct is often split into several edges);
@@ -876,6 +846,65 @@
                 if (!ca) sigCell.set(ck, (ca = []));
                 ca.push(sig);
             }
+        }
+        // decode one tile of building footprints: [h*2, nPoints, x0, z0, dx1, dz1, ...] in decimetres
+        function addBuildings(B) {
+            for (let i = 0; i < B.length; ) {
+                const h = B[i] / 2;
+                const np = B[i + 1];
+                let px = B[i + 2];
+                let pz = B[i + 3];
+                const pts = new Float32Array(np * 2);
+                pts[0] = px / 10;
+                pts[1] = pz / 10;
+                let sx = pts[0];
+                let sz = pts[1];
+                for (let j = 1; j < np; j++) {
+                    px += B[i + 4 + 2 * (j - 1)];
+                    pz += B[i + 5 + 2 * (j - 1)];
+                    pts[2 * j] = px / 10;
+                    pts[2 * j + 1] = pz / 10;
+                    sx += pts[2 * j];
+                    sz += pts[2 * j + 1];
+                }
+                i += 4 + 2 * (np - 1);
+                const cx = sx / np;
+                const cz = sz / np;
+                const ck = chunkKey(Math.floor(cx / CH), Math.floor(cz / CH));
+                let ba = bChunk.get(ck);
+                if (!ba) bChunk.set(ck, (ba = []));
+                ba.push({ id: bCount++, h, pts, cx, cz });
+                const hk = cellKey(Math.floor(cx / 24), Math.floor(cz / 24));
+                bHash.set(hk, (bHash.get(hk) || 0) + 1);
+            }
+        }
+        const bTileOfChunk = (cx, cz) => [Math.floor((cx * CH) / bTileSize), Math.floor((cz * CH) / bTileSize)];
+        // true once the tile's buildings are in memory; starts the download the first time
+        function bTileReady(tx, tz) {
+            const key = `${tx}_${tz}`;
+            const st = bTiles.get(key);
+            if (st === 'ready') return true;
+            if (st === 'loading') return false;
+            if (!bIndex[key]) {
+                bTiles.set(key, 'ready'); // no buildings in this tile
+                return true;
+            }
+            bTiles.set(key, 'loading');
+            fetch(`assets/map/b/${key}.json`)
+                .then((r) => (r.ok ? r.json() : { b: [] }))
+                .catch(() => ({ b: [] }))
+                .then((j) => {
+                    addBuildings(j.b);
+                    bTiles.set(key, 'ready');
+                    // chunks built before the tile arrived must be rebuilt with their buildings
+                    for (const ck of [...chunks.keys()]) {
+                        const kx = Math.floor(ck / 2048) - 1024;
+                        const kz = (ck % 2048) - 1024;
+                        const [ttx, ttz] = bTileOfChunk(kx, kz);
+                        if (`${ttx}_${ttz}` === key) disposeChunk(ck);
+                    }
+                });
+            return false;
         }
         function elevAt(x, z) {
             const T = TERR;
@@ -1216,8 +1245,10 @@
                     if (!r.ok) throw new Error(n);
                     return r.json();
                 });
-            const [roads, blds, terr] = await Promise.all([get('roads'), get('buildings'), get('terrain')]);
-            decodeMap(roads, blds, terr);
+            const [roads, terr, bidx] = await Promise.all([get('roads'), get('terrain'), fetch('assets/map/b/index.json').then((r) => (r.ok ? r.json() : { tile: 2048, tiles: {} }))]);
+            bIndex = bidx.tiles || {};
+            bTileSize = bidx.tile || 2048;
+            decodeMap(roads, terr);
             MAP.ready = true; // spatial queries work from here on
         }
         function initWorld() {
@@ -1618,8 +1649,8 @@
             // ---- OSM buildings (extruded footprints)
             const bl = bChunk.get(key) || [];
             const tmpGeos = [];
-            for (const bi of bl) {
-                const b = OSMB[bi];
+            for (const b of bl) {
+                const bi = b.id;
                 if (inKeepOut(b.cx, b.cz)) continue;
                 const pts = b.pts;
                 const np = pts.length / 2;
@@ -1785,9 +1816,13 @@
             }
             need.sort((a, b) => a[2] - b[2]);
             let built = 0;
+            for (let dx = -2; dx <= 2; dx++) {
+                for (let dz = -2; dz <= 2; dz++) bTileReady(...bTileOfChunk(cx + dx, cz + dz)); // prefetch the tiles just ahead
+            }
             for (const [x, z] of need) {
                 if (!chunks.has(chunkKey(x, z))) {
                     if (built >= budget) break;
+                    if (!bTileReady(...bTileOfChunk(x, z))) continue; // its buildings are still downloading
                     buildChunk(x, z);
                     built++;
                 }
@@ -2835,7 +2870,7 @@
                 press: 'PRESS SPACE BAR TO PLAY', tap: 'TAP TO PLAY', skipK: 'SKIP · SPACE', skipT: 'TAP TO SKIP ▸',
                 earn: 'EARNINGS · MXN', map: 'MAP', sndOn: 'SOUND ON', sndOff: 'SOUND OFF', decline: 'Decline', accept: 'Accept',
                 online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', redLight: '⚠ RED LIGHT', policeStop: '🚔 POLICE · PULL OVER', policeWarn: 'Officer: ticket issued. Drive carefully.', camHead: 'FRONT CAM · UBR-01', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
-                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> accelerate &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> brake &amp; reverse &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / stick steer &nbsp;·&nbsp; <b>SPACE</b> handbrake<br/><b>O</b> online / offline &nbsp;·&nbsp; <b>ENTER</b> accept &nbsp;·&nbsp; <b>X</b> decline &nbsp;·&nbsp; <b>M</b> city map &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> next song &nbsp;·&nbsp; <b>G</b> graphics (ASCII / Doom)<br/>Earn the shift goal before time runs out. Go online, pick riders up at the glowing markers, follow the GPS, mind the one-way arrows, and watch the battery.<br/><small>Map data © OpenStreetMap contributors</small>',
+                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> accelerate &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> brake &amp; reverse &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / stick steer &nbsp;·&nbsp; <b>SPACE</b> handbrake<br/><b>O</b> online / offline &nbsp;·&nbsp; <b>ENTER</b> accept &nbsp;·&nbsp; <b>X</b> decline &nbsp;·&nbsp; <b>M</b> city map &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> next song &nbsp;·&nbsp; <b>G</b> graphics (ASCII / Doom)<br/>Earn the shift goal before time runs out. Go online, pick riders up at the glowing markers, follow the GPS, mind the one-way arrows, and watch the battery.<br/><small>Map data © OpenStreetMap contributors · Buildings © Overture Maps Foundation</small>',
                 hintK: '<kbd>W</kbd> gas &nbsp; <kbd>S</kbd> brake &nbsp; <kbd>O</kbd> online &nbsp; <kbd>M</kbd> map &nbsp; <kbd>Enter</kbd> accept &nbsp; <kbd>X</kbd> decline &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Space</kbd> handbrake',
                 hintP: '<kbd>Stick</kbd> steer &nbsp; <kbd>RT</kbd> gas &nbsp; <kbd>LT</kbd> brake &nbsp; <kbd>A</kbd> accept &nbsp; <kbd>B</kbd> decline &nbsp; <kbd>Y</kbd> online &nbsp; <kbd>X</kbd> handbrake &nbsp; <kbd>Start</kbd> map &nbsp; <kbd>D-pad</kbd> radio',
                 goal: (g, h) => `Goal: $${g} MXN in ${h} h · press O to go online`,
@@ -2849,7 +2884,7 @@
                 press: 'PRESIONA ESPACIO PARA JUGAR', tap: 'TOCA PARA JUGAR', skipK: 'SALTAR · ESPACIO', skipT: 'TOCA PARA SALTAR ▸',
                 earn: 'GANANCIAS · MXN', map: 'MAPA', sndOn: 'SONIDO SÍ', sndOff: 'SONIDO NO', decline: 'Rechazar', accept: 'Aceptar',
                 online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', redLight: '⚠ SEMÁFORO EN ROJO', policeStop: '🚔 POLICÍA · ORILLATE', policeWarn: 'Oficial: multa levantada. Maneja con cuidado.', camHead: 'CÁMARA FRONTAL · UBR-01', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
-                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> acelerar &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> frenar y reversa &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / palanca dirigir &nbsp;·&nbsp; <b>ESPACIO</b> freno de mano<br/><b>O</b> conectar / desconectar &nbsp;·&nbsp; <b>ENTER</b> aceptar &nbsp;·&nbsp; <b>X</b> rechazar &nbsp;·&nbsp; <b>M</b> mapa &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> siguiente canción &nbsp;·&nbsp; <b>G</b> gráficos (ASCII / Doom)<br/>Junta la meta del turno antes de que se acabe el tiempo. Conéctate, recoge pasajeros en las marcas brillantes, sigue el GPS, respeta las flechas de sentido y cuida la batería.<br/><small>Datos del mapa © colaboradores de OpenStreetMap</small>',
+                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> acelerar &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> frenar y reversa &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / palanca dirigir &nbsp;·&nbsp; <b>ESPACIO</b> freno de mano<br/><b>O</b> conectar / desconectar &nbsp;·&nbsp; <b>ENTER</b> aceptar &nbsp;·&nbsp; <b>X</b> rechazar &nbsp;·&nbsp; <b>M</b> mapa &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> siguiente canción &nbsp;·&nbsp; <b>G</b> gráficos (ASCII / Doom)<br/>Junta la meta del turno antes de que se acabe el tiempo. Conéctate, recoge pasajeros en las marcas brillantes, sigue el GPS, respeta las flechas de sentido y cuida la batería.<br/><small>Datos del mapa © colaboradores de OpenStreetMap · Edificios © Overture Maps Foundation</small>',
                 hintK: '<kbd>W</kbd> acelerar &nbsp; <kbd>S</kbd> frenar &nbsp; <kbd>O</kbd> conectar &nbsp; <kbd>M</kbd> mapa &nbsp; <kbd>Enter</kbd> aceptar &nbsp; <kbd>X</kbd> rechazar &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Espacio</kbd> freno de mano',
                 hintP: '<kbd>Palanca</kbd> dirigir &nbsp; <kbd>RT</kbd> acelerar &nbsp; <kbd>LT</kbd> frenar &nbsp; <kbd>A</kbd> aceptar &nbsp; <kbd>B</kbd> rechazar &nbsp; <kbd>Y</kbd> conectar &nbsp; <kbd>X</kbd> freno de mano &nbsp; <kbd>Start</kbd> mapa &nbsp; <kbd>Cruceta</kbd> radio',
                 goal: (g, h) => `Meta: $${g} MXN en ${h} h · presiona O para conectarte`,
@@ -2863,7 +2898,7 @@
                 press: 'スペースキーでプレイ', tap: 'タップしてプレイ', skipK: 'スキップ · SPACE', skipT: 'タップでスキップ ▸',
                 earn: '収入 · MXN', map: 'マップ', sndOn: 'サウンド ON', sndOff: 'サウンド OFF', decline: '拒否', accept: '承諾',
                 online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', redLight: '⚠ 赤信号', policeStop: '🚔 警察 · 停車してください', policeWarn: '警官: 切符を切られました。安全運転で。', camHead: 'フロントカメラ · UBR-01', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
-                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> アクセル &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> ブレーキ・バック &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / スティック ハンドル &nbsp;·&nbsp; <b>SPACE</b> サイドブレーキ<br/><b>O</b> オンライン切替 &nbsp;·&nbsp; <b>ENTER</b> 承諾 &nbsp;·&nbsp; <b>X</b> 拒否 &nbsp;·&nbsp; <b>M</b> マップ &nbsp;·&nbsp; <b>T</b> ラジオ &nbsp;·&nbsp; <b>N</b> 次の曲 &nbsp;·&nbsp; <b>G</b> グラフィック (ASCII / Doom)<br/>時間内にシフトの目標を稼ごう。オンラインにして光るマーカーで乗客を乗せ、GPSに従い、一方通行の矢印を守り、バッテリーに注意。<br/><small>地図データ © OpenStreetMap contributors</small>',
+                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> アクセル &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> ブレーキ・バック &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / スティック ハンドル &nbsp;·&nbsp; <b>SPACE</b> サイドブレーキ<br/><b>O</b> オンライン切替 &nbsp;·&nbsp; <b>ENTER</b> 承諾 &nbsp;·&nbsp; <b>X</b> 拒否 &nbsp;·&nbsp; <b>M</b> マップ &nbsp;·&nbsp; <b>T</b> ラジオ &nbsp;·&nbsp; <b>N</b> 次の曲 &nbsp;·&nbsp; <b>G</b> グラフィック (ASCII / Doom)<br/>時間内にシフトの目標を稼ごう。オンラインにして光るマーカーで乗客を乗せ、GPSに従い、一方通行の矢印を守り、バッテリーに注意。<br/><small>地図データ © OpenStreetMap contributors · 建物 © Overture Maps Foundation</small>',
                 hintK: '<kbd>W</kbd> アクセル &nbsp; <kbd>S</kbd> ブレーキ &nbsp; <kbd>O</kbd> オンライン &nbsp; <kbd>M</kbd> マップ &nbsp; <kbd>Enter</kbd> 承諾 &nbsp; <kbd>X</kbd> 拒否 &nbsp; <kbd>T</kbd> ラジオ &nbsp; <kbd>Space</kbd> サイドブレーキ',
                 hintP: '<kbd>スティック</kbd> ハンドル &nbsp; <kbd>RT</kbd> アクセル &nbsp; <kbd>LT</kbd> ブレーキ &nbsp; <kbd>A</kbd> 承諾 &nbsp; <kbd>B</kbd> 拒否 &nbsp; <kbd>Y</kbd> オンライン &nbsp; <kbd>X</kbd> サイドブレーキ &nbsp; <kbd>Start</kbd> マップ &nbsp; <kbd>十字キー</kbd> ラジオ',
                 goal: (g, h) => `目標: ${h}時間で$${g} MXN · Oでオンライン`,
@@ -3659,7 +3694,7 @@
             '<div class="ubr-zoom"><button type="button" data-z="in" aria-label="Zoom in">+</button>' +
             '<button type="button" data-z="out" aria-label="Zoom out">−</button>' +
             '<button type="button" data-z="car" aria-label="Centre on the taxi">⌖</button></div>' +
-            '<p><b class="ubr-world-pause">⏸ PAUSED</b> · QUERÉTARO · wheel or +/− to zoom · drag to move · <kbd>M</kbd> close · Map data © OpenStreetMap contributors</p></div>';
+            '<p><b class="ubr-world-pause">⏸ PAUSED</b> · QUERÉTARO · wheel or +/− to zoom · drag to move · <kbd>M</kbd> close · Map data © OpenStreetMap contributors · Buildings © Overture Maps Foundation (OpenStreetMap, Microsoft, Google Open Buildings)</p></div>';
         document.body.append(hud);
         const $ = (s) => hud.querySelector(s);
         const elScore = $('.ubr-score b');
@@ -5920,8 +5955,16 @@
             if (e.target.closest && e.target.closest('.lang-switch, [data-lang], .site-lang')) setTimeout(applyLang, 300);
         });
         loadMapData()
-            .then(() => {
+            .then(async () => {
                 placeSpots();
+                const S0 = SPOTS[1];
+                const [t0x, t0z] = bTileOfChunk(Math.floor(S0.parkX / CH), Math.floor(S0.parkZ / CH));
+                for (let tries = 0; tries < 80; tries++) {
+                    let ok = true;
+                    for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) ok = bTileReady(t0x + ax, t0z + az) && ok;
+                    if (ok) break;
+                    await new Promise((r) => setTimeout(r, 100));
+                }
                 initWorld();
                 sync();
                 if (STANDALONE) {
