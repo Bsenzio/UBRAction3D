@@ -1,0 +1,1288 @@
+/* UBR Action 3D: the game's HUD and screens, extracted from the portfolio stylesheet */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #050a14; color: #dce9f6; font-family: 'DM Sans', system-ui, sans-serif; }
+.ubr3d-gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+canvas.ascii-city { display: none !important; }
+.ubr-modes, .ascii-fs { display: none !important; }
+#boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: 5000; background: #050a14; color: #8debdc; font: 700 13px 'Orbitron', sans-serif; letter-spacing: .3em; }
+/* Blog page, story carousel, and reader styles. */
+
+/* Fixed ASCII Querétaro scene behind the page (see js/ascii-city.js). */
+.ascii-city {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    opacity: 0.55;
+}
+/* Round "full screen" button, bottom right */
+.ascii-fs {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 2100;
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    padding: 0;
+    border: 1px solid #5fb7b0;
+    border-radius: 50%;
+    background: rgba(8, 14, 25, 0.9);
+    color: #c5f7ee;
+    cursor: pointer;
+    box-shadow:
+        0 0 14px #43e9d044,
+        0 6px 18px #0009;
+    backdrop-filter: blur(6px);
+}
+.ascii-fs:hover {
+    background: #8debdc;
+    color: #081521;
+}
+.ascii-fs[hidden] {
+    display: none;
+}
+html.ascii-full body {
+    overflow: hidden;
+}
+html.ascii-full .ascii-city {
+    z-index: 2000;
+    opacity: 1;
+    background: #050a14;
+}
+/* UBR Action title screen (shown when the scene is expanded) */
+.ubr-title {
+    position: fixed;
+    inset: 0;
+    z-index: 2050;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 24px;
+    text-align: center;
+    color: #eaf6ff;
+    font-family: 'Orbitron', 'DM Sans', sans-serif;
+    background: radial-gradient(ellipse at 50% 45%, rgba(3, 7, 14, 0.84), rgba(3, 7, 14, 0.5) 72%);
+}
+.ubr-title[hidden] {
+    display: none;
+}
+.ubr-logo {
+    --w: min(760px, 88vw);
+    position: relative;
+    width: var(--w);
+    aspect-ratio: 1142 / 352;
+    filter: drop-shadow(0 0 18px rgba(141, 235, 220, 0.35));
+}
+.ubr-logo img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+.ubr-wheel {
+    position: absolute;
+    left: 19.35%;
+    top: 19.3%;
+    width: 18.9%;
+    aspect-ratio: 1;
+    overflow: visible;
+}
+.ubr-spin {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ubr-spin 0.65s linear infinite;
+}
+@keyframes ubr-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+.ubr-smoke {
+    position: absolute;
+    left: 24%;
+    top: 76%;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+.ubr-smoke i {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: calc(var(--w) * 0.075 * var(--s));
+    aspect-ratio: 1;
+    margin: calc(var(--w) * -0.0375 * var(--s)) 0 0 calc(var(--w) * -0.0375 * var(--s));
+    border-radius: 50%;
+    opacity: 0;
+    background: radial-gradient(
+        circle,
+        rgba(255, 255, 255, 0.8),
+        rgba(255, 255, 255, 0.3) 55%,
+        transparent 72%
+    );
+    animation: ubr-puff 2.6s ease-out infinite;
+    animation-delay: var(--d);
+}
+@keyframes ubr-puff {
+    0% {
+        opacity: 0;
+        transform: translate(0, 0) scale(0.35);
+    }
+    18% {
+        opacity: 0.85;
+    }
+    100% {
+        opacity: 0;
+        transform: translate(var(--dx), var(--dy)) scale(1.9);
+    }
+}
+.ubr-press {
+    margin: 0;
+    font-size: clamp(18px, 2.6vw, 30px);
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    color: #8debdc;
+    text-shadow: 0 0 16px rgba(141, 235, 220, 0.55);
+    animation: ubr-blink 1.1s ease-in-out infinite;
+}
+@keyframes ubr-blink {
+    50% {
+        opacity: 0.25;
+    }
+}
+.ubr-keys {
+    max-width: 780px;
+    margin: 0;
+    font:
+        600 13px/1.9 'DM Sans',
+        sans-serif;
+    color: #bccde0;
+}
+.ubr-keys b {
+    display: inline-block;
+    margin: 0 1px;
+    padding: 0 7px;
+    border: 1px solid #4a7a82;
+    border-radius: 5px;
+    color: #c5f7ee;
+    background: rgba(10, 24, 36, 0.8);
+    font-weight: 700;
+}
+/* Taxi HUD: score, mission, arrow, mini GPS and speed */
+.ubr-hud {
+    position: fixed;
+    inset: 0;
+    z-index: 2050;
+    pointer-events: none;
+    color: #eaf6ff;
+    font-family: 'Orbitron', 'DM Sans', sans-serif;
+    text-shadow:
+        0 1px 3px #000,
+        0 0 12px #000;
+}
+.ubr-hud[hidden] {
+    display: none;
+}
+.ubr-score {
+    position: absolute;
+    top: 18px;
+    left: 22px;
+}
+.ubr-score span {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.25em;
+    color: #8debdc;
+}
+.ubr-score b {
+    font-size: 30px;
+    color: #ffd98a;
+}
+.ubr-mission {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    min-width: 300px;
+    padding: 10px 20px 12px;
+    transform: translateX(-50%);
+    text-align: center;
+    border: 1px solid #2f5560;
+    border-radius: 12px;
+    background: rgba(5, 10, 20, 0.66);
+}
+.ubr-label {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.25em;
+    color: #8debdc;
+}
+.ubr-name {
+    display: block;
+    margin: 2px 0;
+    font-size: 17px;
+}
+.ubr-meta {
+    font-size: 12px;
+    color: #c8d8e8;
+}
+.ubr-bar {
+    display: block;
+    height: 4px;
+    margin-top: 7px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: #1b2b3c;
+}
+.ubr-bar u {
+    display: block;
+    height: 100%;
+    background: #7dffa8;
+    text-decoration: none;
+}
+.ubr-arrow {
+    position: absolute;
+    top: 116px;
+    left: 50%;
+    width: 36px;
+    margin-left: -18px;
+    text-align: center;
+    font-size: 34px;
+    line-height: 1;
+    color: #ffc34d;
+}
+.ubr-arrow.go {
+    color: #7dffa8;
+}
+.ubr-mapwrap {
+    position: absolute;
+    left: 22px;
+    bottom: 22px;
+    width: 220px;
+    height: 290px;
+    overflow: hidden;
+    border: 2px solid #4fa89d;
+    border-radius: 22px;
+    background: rgba(5, 10, 20, 0.72);
+    box-shadow: 0 0 22px #43e9d044;
+}
+@media (max-height: 720px) {
+.ubr-mapwrap {
+        width: 168px;
+        height: 221px;
+        bottom: 14px;
+        border-radius: 16px;
+    }
+}
+.ubr-map {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.ubr-speed {
+    position: absolute;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    text-align: center;
+}
+.ubr-speed b {
+    display: block;
+    font-size: 38px;
+    line-height: 1;
+}
+.ubr-speed span {
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    color: #8debdc;
+}
+/* GWM ORA 03 dashboard: instrument cluster (speed, gear, battery, range, power) and the central touchscreen, between two pedals */
+.ubr-dash {
+    position: absolute;
+    left: 50%;
+    bottom: 32px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    padding: 9px 12px 8px;
+    border: 2px solid #3a4a5c;
+    border-radius: 30px 30px 16px 16px;
+    background: linear-gradient(#0e1724, #070c14);
+    box-shadow:
+        0 0 0 1px #0a1018,
+        0 0 22px #43e9d022,
+        inset 0 1px 0 #2b3a4c;
+    pointer-events: auto;
+}
+.ubr-cluster {
+    position: relative;
+    width: 236px;
+    padding: 4px 8px 4px;
+    border: 1px solid #22313f;
+    border-radius: 18px;
+    background: radial-gradient(ellipse at 50% 100%, #10263a, #050a12 75%);
+}
+.ubr-cluster-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 4px;
+}
+.ubr-dash-name {
+    font:
+        700 9px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.28em;
+    color: #7f98b4;
+    white-space: nowrap;
+}
+.ubr-gears {
+    display: inline-flex;
+    gap: 7px;
+    font:
+        800 11px 'Orbitron',
+        sans-serif;
+    color: #3f536a;
+}
+.ubr-gears b.on {
+    color: #43e9d0;
+    text-shadow: 0 0 8px #43e9d0aa;
+}
+.ubr-cluster-body {
+    position: relative;
+    height: 116px;
+}
+.ubr-gauge {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.ubr-dash .ubr-speed {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    text-align: center;
+}
+.ubr-dash .ubr-speed b {
+    display: block;
+    font:
+        800 34px/1 'Orbitron',
+        sans-serif;
+}
+.ubr-power {
+    position: relative;
+    height: 5px;
+    margin: 3px 14px 4px;
+    border-radius: 3px;
+    background: #14202e;
+}
+.ubr-power::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -2px;
+    bottom: -2px;
+    width: 1px;
+    background: #4b6178;
+}
+.ubr-power i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-radius: 3px;
+}
+.ubr-power .drive {
+    left: 50%;
+    background: #43e9d0;
+}
+.ubr-power .regen {
+    right: 50%;
+    background: #ff5f6d;
+}
+.ubr-cluster-bot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px;
+    font:
+        700 11px 'DM Sans',
+        sans-serif;
+    color: #cfe0f2;
+}
+.ubr-batt-bar {
+    position: relative;
+    flex: 1;
+    height: 8px;
+    overflow: hidden;
+    border: 1px solid #4a5f77;
+    border-radius: 3px;
+}
+.ubr-batt-bar i {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #2bc9a9, #7dffa8);
+}
+.ubr-batt-bar.low i {
+    background: #ff5f6d;
+}
+.ubr-dash-range {
+    color: #8debdc;
+}
+.ubr-screen {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    width: 196px;
+    padding: 6px 8px;
+    border: 1px solid #22313f;
+    border-radius: 16px;
+    background: linear-gradient(160deg, #0f1c2b, #060b13);
+}
+.ubr-screen-head {
+    display: flex;
+    justify-content: space-between;
+    font:
+        700 9px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.22em;
+    color: #7f98b4;
+}
+.ubr-screen .ubr-chip {
+    width: 100%;
+    justify-content: center;
+    padding: 6px 8px;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ubr-media {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.ubr-mbtn {
+    width: 30px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid #476d76;
+    border-radius: 9px;
+    background: rgba(8, 14, 25, 0.9);
+    color: #c5f7ee;
+    cursor: pointer;
+}
+.ubr-mbtn:hover {
+    background: #8debdc;
+    color: #081521;
+}
+.ubr-rvol {
+    flex: 1;
+    min-width: 0;
+    accent-color: #43e9d0;
+}
+.ubr-screen-apps {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+}
+.ubr-screen-apps .ubr-3dbtn {
+    grid-column: 1 / -1;
+}
+.ubr-pedal {
+    position: relative;
+    width: 54px;
+    min-height: 100px;
+    padding: 0;
+    overflow: hidden;
+    border: 2px solid #4a5a70;
+    border-radius: 12px;
+    background: rgba(18, 28, 44, 0.9);
+    color: #cfe0f2;
+    cursor: pointer;
+    touch-action: none;
+    font:
+        800 9px 'DM Sans',
+        sans-serif;
+    letter-spacing: 0.12em;
+}
+.ubr-pedal i {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: calc(var(--p, 0) * 100%);
+    background: #43e9d0;
+    opacity: 0.75;
+}
+.ubr-pedal.brake i {
+    background: #ff5f6d;
+}
+.ubr-pedal span {
+    position: relative;
+    display: block;
+    margin-top: 6px;
+}
+/* the driver's phone (Samsung style): GO ONLINE and the map */
+.ubr-phone {
+    position: absolute;
+    top: 18px;
+    right: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 300px;
+    padding: 10px 12px 9px;
+    border: 3px solid #1d2330;
+    border-radius: 28px;
+    background: linear-gradient(#0d1624, #090f19);
+    box-shadow:
+        0 0 0 1px #3a4458,
+        0 8px 24px #000a;
+    pointer-events: auto;
+}
+.ubr-phone-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 6px;
+    color: #cfe0f2;
+    font:
+        700 9px 'DM Sans',
+        sans-serif;
+}
+.ubr-phone-cam {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid #2a3344;
+    background: #02040a;
+}
+.ubr-phone-app {
+    color: #8debdc;
+    text-align: center;
+    font:
+        800 11px 'DM Sans',
+        sans-serif;
+    letter-spacing: 0.1em;
+}
+.ubr-phone-btns {
+    display: flex;
+    gap: 8px;
+}
+.ubr-phone-btns .ubr-online,
+.ubr-phone-btns .ubr-chip {
+    flex: 1;
+    justify-content: center;
+    border-radius: 15px;
+}
+.ubr-phone-home {
+    align-self: center;
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: #55627a;
+}
+@media (max-width: 1050px) {
+.ubr-screen {
+        display: none;
+    }
+}
+.ubr-toast {
+    position: absolute;
+    top: 176px;
+    left: 50%;
+    opacity: 0;
+    transform: translateX(-50%);
+    font-size: 26px;
+    font-weight: 800;
+    white-space: nowrap;
+    color: #ffd98a;
+}
+.ubr-toast.show {
+    animation: ubr-toast 1.9s ease-out;
+}
+@keyframes ubr-toast {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, 12px);
+    }
+    15%,
+    80% {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+    100% {
+        opacity: 0;
+        transform: translate(-50%, -14px);
+    }
+}
+/* Driver-app layer: zone, online switch, ride request card, hints, big map */
+.ubr-hud kbd {
+    display: inline-block;
+    min-width: 18px;
+    padding: 0 5px;
+    border: 1px solid #4a7a82;
+    border-radius: 4px;
+    background: rgba(10, 24, 36, 0.85);
+    color: #c5f7ee;
+    font:
+        700 10px/16px 'DM Sans',
+        sans-serif;
+    text-align: center;
+    text-shadow: none;
+}
+.ubr-score small {
+    display: block;
+    margin-top: 2px;
+    font:
+        600 11px 'DM Sans',
+        sans-serif;
+    color: #aebfd2;
+}
+.ubr-zone {
+    position: absolute;
+    top: 128px;
+    left: 22px;
+    max-width: 260px;
+}
+.ubr-zone span {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.25em;
+    color: #8debdc;
+}
+.ubr-zone b {
+    display: block;
+    font-size: 14px;
+}
+.ubr-zone em {
+    font:
+        600 11px 'DM Sans',
+        sans-serif;
+    font-style: normal;
+    color: #ffc34d;
+}
+.ubr-side {
+    position: absolute;
+    top: 18px;
+    right: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: auto;
+}
+.ubr-online,
+.ubr-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border: 1px solid #476d76;
+    border-radius: 999px;
+    background: rgba(8, 14, 25, 0.88);
+    color: #c5f7ee;
+    font:
+        700 11px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    text-shadow: none;
+}
+.ubr-online {
+    padding: 12px 20px;
+    font-size: 13px;
+}
+.ubr-online.call {
+    border-color: #ffc34d;
+    color: #ffd98a;
+    animation: ubr-call 1.4s ease-in-out infinite;
+}
+.ubr-online.on {
+    border-color: #7dffa8;
+    background: rgba(20, 70, 48, 0.85);
+    color: #b8ffd2;
+}
+@keyframes ubr-call {
+    50% {
+        box-shadow: 0 0 18px #ffc34d88;
+    }
+}
+.ubr-chip:hover,
+.ubr-online:hover {
+    background: #8debdc;
+    color: #081521;
+}
+.ubr-offer {
+    position: relative;
+    width: 100%;
+    padding: 12px 14px 14px;
+    border: 1px solid #5fb7b0;
+    border-radius: 18px;
+    background: rgba(6, 12, 22, 0.94);
+    box-shadow: 0 0 22px #43e9d044;
+    pointer-events: auto;
+    text-shadow: none;
+    animation: ubr-pop 0.28s ease-out;
+}
+.ubr-offer[hidden] {
+    display: none;
+}
+@keyframes ubr-pop {
+    from {
+        opacity: 0;
+        transform: scale(0.94);
+    }
+}
+.ubr-offer-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    color: #8debdc;
+}
+.ubr-offer-top em {
+    font:
+        700 11px 'DM Sans',
+        sans-serif;
+    font-style: normal;
+    letter-spacing: 0;
+    color: #ffc34d;
+}
+.ubr-offer-fare {
+    margin: 8px 0 2px;
+    font-size: 40px;
+    font-weight: 800;
+    line-height: 1;
+    color: #fff;
+}
+.ubr-offer-rider {
+    margin-bottom: 12px;
+    font:
+        600 13px 'DM Sans',
+        sans-serif;
+    color: #ffd98a;
+}
+.ubr-offer-stop {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin: 8px 0;
+    font-family: 'DM Sans', sans-serif;
+}
+.ubr-offer-stop b {
+    display: block;
+    font-size: 14px;
+    color: #eaf6ff;
+}
+.ubr-offer-stop small {
+    font-size: 12px;
+    color: #aebfd2;
+}
+.ubr-offer .dot {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-top: 5px;
+    border-radius: 50%;
+    background: #ffc34d;
+}
+.ubr-offer .dot.b {
+    border-radius: 2px;
+    background: #7dffa8;
+}
+.ubr-offer-bar {
+    display: block;
+    height: 5px;
+    margin: 12px 0;
+    overflow: hidden;
+    border-radius: 3px;
+    background: #1b2b3c;
+}
+.ubr-offer-bar u {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #ffc34d, #7dffa8);
+    text-decoration: none;
+}
+.ubr-offer-actions {
+    display: flex;
+    gap: 10px;
+}
+.ubr-offer-actions button {
+    flex: 1;
+    padding: 12px 10px;
+    border: 1px solid #476d76;
+    border-radius: 10px;
+    background: #12243a;
+    color: #dff6f2;
+    font:
+        700 13px 'DM Sans',
+        sans-serif;
+    cursor: pointer;
+}
+.ubr-offer-actions .ubr-accept {
+    border-color: #7dffa8;
+    background: #1f7a4f;
+    color: #fff;
+}
+.ubr-offer-actions button:hover {
+    filter: brightness(1.25);
+}
+.ubr-hint {
+    position: absolute;
+    right: 22px;
+    bottom: 8px;
+    padding-right: 62px;
+    font:
+        600 11px 'DM Sans',
+        sans-serif;
+    color: #aebfd2;
+}
+.ubr-world {
+    position: absolute;
+    inset: 70px 6vw 70px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid #3c6a78;
+    border-radius: 16px;
+    background: rgba(5, 10, 20, 0.95);
+    pointer-events: auto;
+    text-shadow: none;
+}
+.ubr-world[hidden] {
+    display: none;
+}
+.ubr-worldmap {
+    width: 100%;
+    max-height: calc(100% - 30px);
+    object-fit: contain;
+    cursor: zoom-in;
+}
+.ubr-world p {
+    margin: 0;
+    font:
+        600 12px 'DM Sans',
+        sans-serif;
+    color: #aebfd2;
+}
+/* Safety record, clock, anime front camera, restricted-zone alarm, suspended screen */
+.ubr-safety {
+    letter-spacing: 0.08em;
+    color: #ff8b95 !important;
+}
+.ubr-clock {
+    display: block;
+    margin-top: 2px;
+    font:
+        600 11px 'DM Sans',
+        sans-serif;
+    color: #bcd0e4;
+}
+.ubr-cams {
+    position: absolute;
+    top: 252px;
+    left: 22px;
+    display: flex;
+    flex-direction: row; /* side by side; stacked below each other on tall screens */
+    gap: 8px;
+}
+@media (min-height: 1000px) {
+.ubr-cams {
+        flex-direction: column;
+    }
+}
+.ubr-cam {
+    position: relative;
+    width: 190px;
+    overflow: hidden;
+    border: 1px solid #3c6a78;
+    border-radius: 12px;
+    background: #06101c;
+    box-shadow: 0 8px 24px #0009;
+}
+.ubr-cam-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    background: rgba(8, 20, 34, 0.92);
+    color: #8debdc;
+    font:
+        700 9px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.2em;
+    text-shadow: none;
+}
+.ubr-cam-head i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ff4d57;
+    animation: ubr-rec 1s steps(2) infinite;
+}
+@keyframes ubr-rec {
+    50% {
+        opacity: 0.15;
+    }
+}
+.ubr-cam-canvas,
+.ubr-pax-canvas {
+    display: block;
+    width: 190px;
+    height: 150px;
+}
+.ubr-cam-cap {
+    min-height: 46px;
+    padding: 7px 10px 9px;
+    background: rgba(8, 16, 28, 0.94);
+    color: #dce9f6;
+    font:
+        600 12px/1.4 'DM Sans',
+        sans-serif;
+    text-shadow: none;
+}
+.ubr-cam-cap b {
+    display: block;
+    margin-bottom: 2px;
+    color: #ffd98a;
+    font:
+        700 9px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.18em;
+}
+.ubr-alert {
+    position: absolute;
+    top: 158px;
+    left: 50%;
+    padding: 8px 18px;
+    transform: translateX(-50%);
+    border: 2px solid #ff4d57;
+    border-radius: 10px;
+    background: rgba(70, 8, 16, 0.9);
+    color: #ffd1d4;
+    font:
+        800 15px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+    text-shadow: none;
+    animation: ubr-alarm 0.5s steps(2) infinite;
+}
+.ubr-alert[hidden] {
+    display: none;
+}
+@keyframes ubr-alarm {
+    50% {
+        background: rgba(150, 14, 28, 0.94);
+    }
+}
+.ubr-toast {
+    top: 212px;
+}
+.ubr-over {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    background: rgba(3, 6, 12, 0.84);
+    pointer-events: auto;
+    text-shadow: none;
+}
+.ubr-over[hidden] {
+    display: none;
+}
+.ubr-over h2 {
+    margin: 0;
+    color: #ff6b75;
+    font:
+        800 clamp(26px, 4vw, 42px) 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.12em;
+}
+.ubr-over p {
+    margin: 0;
+    color: #dce9f6;
+    font:
+        600 15px 'DM Sans',
+        sans-serif;
+}
+@media (max-height: 700px) {
+.ubr-cams {
+        transform: scale(0.8);
+        transform-origin: top left;
+    }
+}
+/* Intro video, skip button, and per-device wording */
+.ubr-intro {
+    position: fixed;
+    inset: 0;
+    z-index: 2060;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: #000;
+    cursor: pointer;
+}
+.ubr-intro[hidden] {
+    display: none;
+}
+.ubr-intro-frame {
+    width: min(94vw, calc((100vh - 110px) * 16 / 9));
+    aspect-ratio: 16 / 9;
+    border: 1px solid #2a4a55;
+    box-shadow: 0 0 40px #43e9d033;
+}
+.ubr-intro-frame {
+    position: relative;
+    background: #02060c;
+}
+.ubr-intro-frame iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    pointer-events: none;
+}
+.ubr-intro-ascii {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.ubr-intro-video {
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    opacity: 0;
+    pointer-events: none;
+}
+.ubr-intro:not(.yt) iframe,
+.ubr-intro.yt .ubr-intro-ascii {
+    display: none;
+}
+.ubr-intro-msg {
+    margin: 0;
+    color: #bcd0e4;
+    font:
+        600 13px 'DM Sans',
+        sans-serif;
+}
+.ubr-skip {
+    padding: 10px 20px;
+    border: 1px solid #5fb7b0;
+    border-radius: 999px;
+    background: rgba(8, 14, 25, 0.9);
+    color: #c5f7ee;
+    font:
+        700 12px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.14em;
+    cursor: pointer;
+}
+.ubr-skip .t,
+.ubr-press .t,
+html.ascii-touch .ubr-skip .k,
+html.ascii-touch .ubr-press .k {
+    display: none;
+}
+html.ascii-touch .ubr-skip .t,
+html.ascii-touch .ubr-press .t {
+    display: inline;
+}
+.ubr-keys .pad {
+    color: #9fc4d6;
+}
+/* On-screen controls (phones and tablets) */
+.ubr-touch {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 2055;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding: 0 18px 18px;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+}
+.ubr-touch[hidden] {
+    display: none;
+}
+.ubr-t-left,
+.ubr-t-right {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+}
+.ubr-touch button {
+    pointer-events: auto;
+    touch-action: none;
+    width: 78px;
+    height: 78px;
+    border: 2px solid rgba(141, 235, 220, 0.7);
+    border-radius: 50%;
+    background: rgba(8, 20, 34, 0.62);
+    color: #dffaf4;
+    font:
+        700 13px 'Orbitron',
+        sans-serif;
+    line-height: 1.2;
+    -webkit-tap-highlight-color: transparent;
+}
+.ubr-touch button.big {
+    width: 104px;
+    height: 104px;
+    border-color: #7dffa8;
+    font-size: 16px;
+}
+.ubr-touch button.small {
+    width: 62px;
+    height: 62px;
+    margin-bottom: 40px;
+    border-color: #ffc34d;
+    font-size: 10px;
+}
+.ubr-touch button.down {
+    background: rgba(141, 235, 220, 0.5);
+    color: #04121c;
+}
+/* touch layout: no front cam, smaller map, controls kept clear of the corners */
+html.ascii-touch .ubr-cams,
+html.ascii-touch .ubr-hint {
+    display: none;
+}
+html.ascii-touch .ubr-mapwrap {
+    top: 124px;
+    bottom: auto;
+    left: 14px;
+    width: 116px;
+    height: 153px;
+    border-radius: 14px;
+}
+html.ascii-touch .ubr-zone {
+    top: 84px;
+    max-width: 200px;
+}
+html.ascii-touch .ubr-dash {
+    bottom: 124px;
+    transform: translateX(-50%) scale(0.72);
+    transform-origin: bottom center;
+}
+html.ascii-touch .ubr-pedal,
+html.ascii-touch .ubr-screen {
+    display: none; /* phones already have the on-screen gas and brake buttons */
+}
+html.ascii-touch .ascii-fs {
+    top: 14px;
+    right: 14px;
+    bottom: auto;
+}
+html.ascii-touch .ubr-phone {
+    top: 70px;
+    right: 14px;
+    width: 118px;
+}
+html.ascii-touch .ubr-phone {
+    width: min(300px, 62vw);
+}
+/* passenger cards: flip between the top view and each rider */
+.ubr-pax-nav {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    letter-spacing: 0;
+}
+.ubr-pn {
+    width: 20px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid #476d76;
+    border-radius: 6px;
+    background: rgba(8, 14, 25, 0.9);
+    color: #c5f7ee;
+    font: 700 13px/1 'DM Sans', sans-serif;
+    cursor: pointer;
+}
+.ubr-pn:hover {
+    background: #8debdc;
+    color: #081521;
+}
+.ubr-pn-dots {
+    font-size: 8px;
+    color: #8debdc;
+    letter-spacing: 1px;
+}
+/* game modes (graphics / Three.js) in the bottom-right corner, above the full-screen button */
+.ubr-modes {
+    position: absolute;
+    right: 22px;
+    bottom: 70px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    pointer-events: auto;
+}
+.ubr-modes-label {
+    color: #7f98b4;
+    font:
+        700 9px 'Orbitron',
+        sans-serif;
+    letter-spacing: 0.25em;
+}
+.ubr-screen-apps {
+    display: block;
+}
+.ubr-zoom {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.ubr-zoom button {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 1px solid #476d76;
+    border-radius: 10px;
+    background: rgba(8, 14, 25, 0.92);
+    color: #c5f7ee;
+    font: 700 18px/1 'DM Sans', sans-serif;
+    cursor: pointer;
+}
+.ubr-zoom button:hover {
+    background: #8debdc;
+    color: #081521;
+}
+.ubr-world-pause {
+    color: #ffd98a;
+}
+.ubr-worldmap {
+    cursor: grab;
+    touch-action: none;
+}
+html.ascii-touch .ubr-modes {
+    bottom: 150px;
+    right: 14px;
+}
