@@ -7,7 +7,7 @@ traffic rules, the pedestrians and the battery of your GWM ORA 03.
 **Play:** https://bsenzio.github.io/UBRAction3D/
 
 This is the full-3D build of the game that also runs as an ASCII / Doom-style background on the
-[portfolio](https://bsenzio.github.io/portfolio/blog.html). Both share the same engine (`js/game.js`).
+[portfolio](https://bsenzio-savinob.com/blog.html). Both share the same engine (`js/game.js`).
 
 ## Controls
 Keyboard: `W` gas · `S` brake / reverse · `A` `D` steer · `Space` handbrake · `O` online · `Enter` accept ·

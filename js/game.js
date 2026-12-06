@@ -619,8 +619,10 @@
         let sigMap = new Map(); // junction node -> traffic light data
         let sigCell = new Map(); // spatial index of the signalised junctions
         let ebr = new Float32Array(0); // bridge deck lift (m) per edge, 0 = on the ground
-        let ebrS = new Uint8Array(0); // 1 when the start / end of a bridge edge joins another bridge edge (a continuous viaduct)
-        let ebrE = new Uint8Array(0);
+        let nodeLift = new Float32Array(0); // how far the road surface at each junction is raised (bridge decks and their ramps)
+        let liftedEdge = new Uint8Array(0); // 1 when an edge is partly or fully raised
+        let ndeg = new Uint8Array(0); // number of streets meeting at each junction
+        let rqNoBridge = false; // roadQuery ignores bridge decks (asks "what is on the ground here?")
         let eg0 = new Float32Array(0); // ground height at the start / end of each bridge edge
         let eg1 = new Float32Array(0);
         let refRel = 0; // height of the taxi above the ground: picks the deck or the road below at an overpass
@@ -755,13 +757,20 @@
             bTiles.clear();
             TERR = terr;
             TERR.z = Int16Array.from(terr.z);
-            // bridges: edges tagged bridge=* are grouped into chains (a viaduct is often split into several edges);
-            // a chain at least 26 m long becomes ONE continuous raised deck that only ramps down at its two free ends
+            // bridges: edges tagged bridge=* form chains (a viaduct is often split in several edges). A chain at least 26 m
+            // long becomes ONE flat deck, high enough to drive under it. The streets that meet its ends climb to it on a
+            // gentle ramp (about 100 m long), so the road never steps or jumps.
             ebr = new Float32Array(ne);
-            ebrS = new Uint8Array(ne);
-            ebrE = new Uint8Array(ne);
             eg0 = new Float32Array(ne);
             eg1 = new Float32Array(ne);
+            nodeLift = new Float32Array(nn);
+            liftedEdge = new Uint8Array(ne);
+            ndeg = new Uint8Array(nn);
+            for (let k = 0; k < ne; k++) {
+                if (eflag[k] & 2 || ecls[k] > 6) continue;
+                ndeg[ea[k]] = Math.min(255, ndeg[ea[k]] + 1);
+                ndeg[eb[k]] = Math.min(255, ndeg[eb[k]] + 1);
+            }
             const par = new Map();
             const find = (x) => {
                 while (par.get(x) !== x) {
@@ -783,21 +792,72 @@
                 const r = find(ea[k]);
                 chainLen.set(r, (chainLen.get(r) || 0) + elen[k]);
             }
-            const touch = new Map();
             const kept = bridgeEdges.filter((k) => chainLen.get(find(ea[k])) >= 26);
+            const touch = new Map();
             for (const k of kept) {
                 touch.set(ea[k], (touch.get(ea[k]) || 0) + 1);
                 touch.set(eb[k], (touch.get(eb[k]) || 0) + 1);
             }
+            const chainH = new Map();
             for (const k of kept) {
+                const r = find(ea[k]);
+                if (!chainH.has(r)) chainH.set(r, clamp(chainLen.get(r) * 0.15, 5.6, 6.8)); // 5.6 m+ : room for trucks underneath
+                const H = chainH.get(r);
                 const p = epts[k];
                 const np2 = p.length / 2;
-                ebr[k] = clamp(chainLen.get(find(ea[k])) * 0.08, 3.2, 6.5);
-                ebrS[k] = touch.get(ea[k]) >= 2 ? 1 : 0;
-                ebrE[k] = touch.get(eb[k]) >= 2 ? 1 : 0;
+                ebr[k] = H;
                 eg0[k] = terrainY(p[0], p[1]);
                 eg1[k] = terrainY(p[2 * np2 - 2], p[2 * np2 - 1]);
+                nodeLift[ea[k]] = H;
+                nodeLift[eb[k]] = H;
             }
+            // ramps: from every free end of a deck, the connected streets (side streets too) rise smoothly over ~100 m
+            {
+                const uadj = new Map();
+                for (let k = 0; k < ne; k++) {
+                    if (eflag[k] & 2 || ebr[k] > 0 || ecls[k] > 7) continue;
+                    for (const n of [ea[k], eb[k]]) {
+                        let l = uadj.get(n);
+                        if (!l) uadj.set(n, (l = []));
+                        l.push(k);
+                    }
+                }
+                const dist = new Map();
+                const open = [];
+                const Hn = new Map();
+                for (const k of kept) {
+                    for (const n of [ea[k], eb[k]]) {
+                        if (touch.get(n) === 1 && !dist.has(n)) {
+                            dist.set(n, 0);
+                            Hn.set(n, nodeLift[n]);
+                            open.push(n);
+                        }
+                    }
+                }
+                const ramp = new Map();
+                while (open.length) {
+                    let bi = 0;
+                    for (let i = 1; i < open.length; i++) if (dist.get(open[i]) < dist.get(open[bi])) bi = i;
+                    const n = open.splice(bi, 1)[0];
+                    const d0 = dist.get(n);
+                    const H = Hn.get(n);
+                    const RL = H * 16;
+                    const f = 1 - d0 / RL;
+                    ramp.set(n, Math.max(ramp.get(n) || 0, H * f * f * (3 - 2 * f)));
+                    for (const k of uadj.get(n) || []) {
+                        const m = ea[k] === n ? eb[k] : ea[k];
+                        const d1 = d0 + elen[k];
+                        if (d1 >= RL) continue;
+                        if (!dist.has(m) || d1 < dist.get(m)) {
+                            dist.set(m, d1);
+                            Hn.set(m, H);
+                            open.push(m);
+                        }
+                    }
+                }
+                for (const [n, v] of ramp) nodeLift[n] = Math.max(nodeLift[n], v);
+            }
+            for (let k = 0; k < ne; k++) liftedEdge[k] = nodeLift[ea[k]] > 0.02 || nodeLift[eb[k]] > 0.02 ? 1 : 0;
             buildSignals();
         }
 
@@ -805,7 +865,7 @@
         function buildSignals() {
             const inc = new Map();
             for (let k = 0; k < ea.length; k++) {
-                if (eflag[k] & 2 || ecls[k] > 5 || ebr[k] > 0) continue;
+                if (eflag[k] & 2 || ecls[k] > 5 || ebr[k] > 0 || liftedEdge[k]) continue;
                 for (const n of [ea[k], eb[k]]) {
                     let a = inc.get(n);
                     if (!a) inc.set(n, (a = []));
@@ -924,26 +984,92 @@
             return (a * (1 - tx) + b * tx) * (1 - tz) + (d * (1 - tx) + e * tx) * tz;
         }
         const terrainY = (x, z) => (elevAt(x, z) - Y0) * EXAG;
-        // centre-line height of bridge edge k, s metres along it: ground at both ends, a smooth ramp up to the deck in between
-        function deckY(k, s) {
-            const L = elen[k];
-            const r = Math.max(1, Math.min(ebr[k] * 5, L / 2));
-            const smooth = (m) => {
-                const t = clamp(m, 0, 1);
-                return t * t * (3 - 2 * t);
-            };
-            const a = ebrS[k] ? 1 : smooth(s / r); // joined to the next bridge edge: stay at deck level
-            const b = ebrE[k] ? 1 : smooth((L - s) / r);
-            return eg0[k] + (eg1[k] - eg0[k]) * clamp(s / L, 0, 1) + ebr[k] * a * b;
+        // how much edge k is raised at s metres along it (bridge decks and the ramps that reach them)
+        function edgeLiftAt(k, s) {
+            const t = clamp(s / elen[k], 0, 1);
+            return nodeLift[ea[k]] * (1 - t) + nodeLift[eb[k]] * t;
         }
-        // height of the driving surface at (x, z): the deck when the taxi is on a bridge, the ground otherwise
+        // height of the road surface of edge k at s metres along it (ground position x, z)
+        function edgeY(k, s, x, z) {
+            const t = clamp(s / elen[k], 0, 1);
+            const base = ebr[k] > 0 ? eg0[k] + (eg1[k] - eg0[k]) * t : terrainY(x, z);
+            return base + edgeLiftAt(k, s);
+        }
+        const deckY = (k, s) => edgeY(k, s, 0, 0); // only for bridge edges
+        // height of the driving surface at (x, z): the deck / ramp when the taxi is on one, the ground otherwise
         function surfaceY(x, z) {
             const q = roadQuery(x, z);
-            if (q.edge >= 0 && q.surf !== 'off' && ebr[q.edge] > 0) {
+            if (q.edge >= 0 && q.surf !== 'off' && liftedEdge[q.edge]) {
                 const p = epts[q.edge];
-                return deckY(q.edge, ecum[q.edge][q.seg] + Math.hypot(q.px - p[2 * q.seg], q.pz - p[2 * q.seg + 1]));
+                return edgeY(q.edge, ecum[q.edge][q.seg] + Math.hypot(q.px - p[2 * q.seg], q.pz - p[2 * q.seg + 1]), q.px, q.pz);
             }
             return terrainY(x, z);
+        }
+        // is (x, z) on the asphalt of any street (side streets included) or within m metres of it?
+        function onAsphalt(x, z, m = 0.5) {
+            // a lean version of roadQuery: only the 1-4 index cells within 9 m (the widest street has a 7 m half width)
+            const c0x = Math.floor((x - 9) / CELL);
+            const c1x = Math.floor((x + 9) / CELL);
+            const c0z = Math.floor((z - 9) / CELL);
+            const c1z = Math.floor((z + 9) / CELL);
+            for (let cx = c0x; cx <= c1x; cx++) {
+                for (let cz = c0z; cz <= c1z; cz++) {
+                    const arr = cellMap.get(cellKey(cx, cz));
+                    if (!arr) continue;
+                    for (let i = 0; i < arr.length; i += 2) {
+                        const k = arr[i];
+                        if (eflag[k] & 2) continue;
+                        const j = arr[i + 1];
+                        const p = epts[k];
+                        const sx = p[2 * j];
+                        const sz = p[2 * j + 1];
+                        const dx = p[2 * j + 2] - sx;
+                        const dz = p[2 * j + 3] - sz;
+                        const l2 = dx * dx + dz * dz || 1e-9;
+                        let t = ((x - sx) * dx + (z - sz) * dz) / l2;
+                        t = t < 0 ? 0 : t > 1 ? 1 : t;
+                        if (Math.hypot(x - (sx + dx * t), z - (sz + dz * t)) - ROAD_W[ecls[k]] / 2 < m) return true;
+                    }
+                }
+            }
+            return false;
+        }
+        // is there a street on the ground at (x, z), ignoring bridge decks above it?
+        function roadBelow(x, z) {
+            rqNoBridge = true;
+            const q = roadQuery(x, z);
+            rqNoBridge = false;
+            return q.edge >= 0 && q.dist - q.hw < 1;
+        }
+        // is a bridge deck passing over (x, z), clearly above the taxi? (the decks turn see-through then)
+        function bridgeAbove(x, z) {
+            if (!MAP.ready) return false;
+            const cx = Math.floor(x / CELL);
+            const cz = Math.floor(z / CELL);
+            for (let ox = -1; ox <= 1; ox++) {
+                for (let oz = -1; oz <= 1; oz++) {
+                    const arr = cellMap.get(cellKey(cx + ox, cz + oz));
+                    if (!arr) continue;
+                    for (let i = 0; i < arr.length; i += 2) {
+                        const k = arr[i];
+                        if (!(ebr[k] > 0)) continue;
+                        const j = arr[i + 1];
+                        const p = epts[k];
+                        const x0 = p[2 * j];
+                        const z0 = p[2 * j + 1];
+                        const dx = p[2 * j + 2] - x0;
+                        const dz = p[2 * j + 3] - z0;
+                        const l2 = dx * dx + dz * dz || 1e-9;
+                        let t = ((x - x0) * dx + (z - z0) * dz) / l2;
+                        t = t < 0 ? 0 : t > 1 ? 1 : t;
+                        const qx = x0 + dx * t;
+                        const qz = z0 + dz * t;
+                        if (Math.hypot(x - qx, z - qz) - ROAD_W[ecls[k]] / 2 > 1.5) continue;
+                        if (deckY(k, ecum[k][j] + t * Math.sqrt(l2)) > car.y + 2.5) return true;
+                    }
+                }
+            }
+            return false;
         }
 
         // What is under (x, z)? asphalt, sidewalk/shoulder, or nothing drivable.
@@ -978,6 +1104,7 @@
                         for (let i = 0; i < arr.length; i += 2) {
                             const k = arr[i];
                             if (eflag[k] & 2) continue; // tunnels carry no surface
+                            if (rqNoBridge && ebr[k] > 0) continue;
                             const j = arr[i + 1];
                             const p = epts[k];
                             const x0 = p[2 * j];
@@ -1336,6 +1463,11 @@
         const groundMat = new THREE.MeshStandardMaterial({ color: '#0a0f16', roughness: 1 });
         const roadMat = new THREE.MeshStandardMaterial({ color: '#10141c', roughness: 0.95, side: THREE.DoubleSide });
         const walkMat = new THREE.MeshStandardMaterial({ color: '#2a3342', roughness: 0.95, side: THREE.DoubleSide });
+        // bridge decks use their own materials so they can turn see-through when the taxi drives underneath
+        const deckMat = new THREE.MeshStandardMaterial({ color: '#10141c', roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 1 });
+        const deckWalkMat = new THREE.MeshStandardMaterial({ color: '#2a3342', roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 1 });
+        const edgeMat = new THREE.MeshStandardMaterial({ color: '#8e98a6', emissive: '#8e98a6', emissiveIntensity: 0.12, roughness: 0.9, side: THREE.DoubleSide });
+        let deckFade = 1;
         const dashMat = new THREE.MeshStandardMaterial({
             color: '#d9d6a8',
             emissive: '#d9d6a8',
@@ -1441,11 +1573,11 @@
             const l = Math.hypot(dx, dz) || 1;
             const nx = -dz / l;
             const nz = dx / l;
-            const deck = k >= 0 && ebr[k] > 0;
+            const raised = k >= 0 && liftedEdge[k] === 1;
             const pt = (x, z, o, s) => {
                 const px = x + nx * o;
                 const pz = z + nz * o;
-                return [px, (deck ? deckY(k, s) : terrainY(px, pz)) + yo, pz];
+                return [px, (raised ? edgeY(k, s, px, pz) : terrainY(px, pz)) + yo, pz];
             };
             flatQuad(a, pt(x0, z0, o0, s0), pt(x0, z0, o1, s0), pt(x1, z1, o1, s1), pt(x1, z1, o0, s1));
         }
@@ -1528,6 +1660,9 @@
             const roads = accNew();
             const walks = accNew();
             const dashes = accNew();
+            const edges = accNew();
+            const deckRoad = accNew();
+            const deckWalk = accNew();
             const arrows = accNew();
             const lamps = [];
             const signs = [];
@@ -1536,6 +1671,15 @@
             const caps = accNew();
             const segs = segChunk.get(key) || [];
             const infill = [];
+            const jn = new Map(); // junctions in this chunk, to round off the corners
+            const noteJunction = (n, hw, y) => {
+                const e = jn.get(n);
+                if (!e) jn.set(n, { hw, y });
+                else {
+                    e.hw = Math.max(e.hw, hw);
+                    e.y = Math.max(e.y, y);
+                }
+            };
             for (let i = 0; i < segs.length; i += 2) {
                 const k = segs[i];
                 if (eflag[k] & 2) continue;
@@ -1551,8 +1695,15 @@
                 const hw = ROAD_W[cls] / 2;
                 const sw = WALK_W[cls];
                 const pieces = Math.max(1, Math.ceil(L / 10));
+                const lifted = liftedEdge[k] === 1;
                 const onDeck = ebr[k] > 0;
+                const yRoad = 0.12 + (7 - cls) * 0.012; // bigger streets sit a hair above smaller ones where they cross: no flicker
                 const cum0 = ecum[k][j];
+                const RA = onDeck ? deckRoad : roads;
+                const WA = onDeck ? deckWalk : walks;
+                const nseg0 = p.length / 2 - 1;
+                if (!onDeck && ndeg[ea[k]] >= 3 && j === 0) noteJunction(ea[k], hw, yRoad);
+                if (!onDeck && ndeg[eb[k]] >= 3 && j === nseg0 - 1) noteJunction(eb[k], hw, yRoad);
                 for (let q = 0; q < pieces; q++) {
                     const t0 = q / pieces;
                     const t1 = (q + 1) / pieces;
@@ -1562,37 +1713,48 @@
                     const pz1 = az + (bz - az) * t1;
                     const s0 = cum0 + L * t0;
                     const s1 = cum0 + L * t1;
-                    band(roads, px0, pz0, px1, pz1, -hw, hw, 0.2, k, s0, s1);
+                    const sm = (s0 + s1) / 2;
+                    const Lq = Math.hypot(px1 - px0, pz1 - pz0) || 1;
+                    const ux = (px1 - px0) / Lq;
+                    const uz = (pz1 - pz0) / Lq;
+                    const nxx = -uz;
+                    const nzz = ux;
+                    band(RA, px0, pz0, px1, pz1, -hw, hw, yRoad, k, s0, s1);
                     if (sw > 0) {
-                        band(walks, px0, pz0, px1, pz1, hw, hw + sw, 0.14, k, s0, s1);
-                        band(walks, px0, pz0, px1, pz1, -hw - sw, -hw, 0.14, k, s0, s1);
+                        band(WA, px0, pz0, px1, pz1, hw, hw + sw, 0.08, k, s0, s1);
+                        band(WA, px0, pz0, px1, pz1, -hw - sw, -hw, 0.08, k, s0, s1);
                     }
-                    if (onDeck) {
-                        // dark sides and a drop to the ground under the deck, so the bridge does not float
-                        const nxx = -(pz1 - pz0) / (Math.hypot(px1 - px0, pz1 - pz0) || 1);
-                        const nzz = (px1 - px0) / (Math.hypot(px1 - px0, pz1 - pz0) || 1);
+                    if (!onDeck) {
+                        // painted edge of the carriageway, so streets read clearly against the sidewalk
+                        band(edges, px0, pz0, px1, pz1, -hw, -hw + 0.18, yRoad + 0.03, k, s0, s1);
+                        band(edges, px0, pz0, px1, pz1, hw - 0.18, hw, yRoad + 0.03, k, s0, s1);
+                    }
+                    if (lifted && edgeLiftAt(k, sm) > 0.25) {
+                        // sides that close the gap between a raised road (deck or ramp) and the ground
                         for (const sd of [-1, 1]) {
                             const o = sd * (hw + sw);
                             const xa = px0 + nxx * o;
                             const za = pz0 + nzz * o;
                             const xb = px1 + nxx * o;
                             const zb = pz1 + nzz * o;
-                            skirt(roads, xa, za, deckY(k, s0) + 0.14, terrainY(xa, za) - 0.3, xb, zb, deckY(k, s1) + 0.14, terrainY(xb, zb) - 0.3, nxx * sd, nzz * sd);
-                            skirt(roads, xb, zb, deckY(k, s1) + 0.14, terrainY(xb, zb) - 0.3, xa, za, deckY(k, s0) + 0.14, terrainY(xa, za) - 0.3, -nxx * sd, -nzz * sd);
+                            const ya = edgeY(k, s0, xa, za) + 0.08;
+                            const yb = edgeY(k, s1, xb, zb) + 0.08;
+                            skirt(RA, xa, za, ya, terrainY(xa, za) - 0.3, xb, zb, yb, terrainY(xb, zb) - 0.3, nxx * sd, nzz * sd);
+                            skirt(RA, xb, zb, yb, terrainY(xb, zb) - 0.3, xa, za, ya, terrainY(xa, za) - 0.3, -nxx * sd, -nzz * sd);
                         }
                     }
                     if (onDeck && q % 2 === 0) {
-                        // concrete pillar under the deck centre line
-                        const mx = (px0 + px1) / 2;
-                        const mz = (pz0 + pz1) / 2;
-                        const sm = (s0 + s1) / 2;
-                        const top = deckY(k, sm) - 0.05;
-                        const bot = terrainY(mx, mz) - 0.4;
-                        if (top - bot > 1.2) {
-                            const ux = (px1 - px0) / (Math.hypot(px1 - px0, pz1 - pz0) || 1);
-                            const uz = (pz1 - pz0) / (Math.hypot(px1 - px0, pz1 - pz0) || 1);
-                            const wd = 0.9;
-                            const th = 1.0;
+                        // concrete piers beside the carriageway (never on the street that passes underneath)
+                        for (const sd of [-1, 1]) {
+                            const o = sd * (hw + sw + 0.9);
+                            const mx = (px0 + px1) / 2 + nxx * o;
+                            const mz = (pz0 + pz1) / 2 + nzz * o;
+                            if (roadBelow(mx, mz)) continue;
+                            const top = edgeY(k, sm, mx, mz) - 0.05;
+                            const bot = terrainY(mx, mz) - 0.4;
+                            if (top - bot < 1.2) continue;
+                            const th = 0.7;
+                            const wd = 0.6;
                             const C4 = [
                                 [mx - ux * th - uz * wd, mz - uz * th + ux * wd],
                                 [mx + ux * th - uz * wd, mz + uz * th + ux * wd],
@@ -1603,24 +1765,23 @@
                                 const A = C4[f];
                                 const B = C4[(f + 1) % 4];
                                 const nl = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
-                                skirt(roads, A[0], A[1], top, bot, B[0], B[1], top, bot, (B[1] - A[1]) / nl, -(B[0] - A[0]) / nl);
+                                skirt(deckRoad, A[0], A[1], top, bot, B[0], B[1], top, bot, (B[1] - A[1]) / nl, -(B[0] - A[0]) / nl);
                             }
                         }
                     }
-                    if (eone[k] !== 0 && cls <= 6 && q % 3 === 1) {
+                    if (!onDeck && eone[k] !== 0 && cls <= 6 && q % 3 === 1) {
                         // one-way arrow painted on the asphalt, pointing the way traffic must go
                         const ds = eone[k];
-                        const ux = ((bx - ax) / L) * ds;
-                        const uz = ((bz - az) / L) * ds;
+                        const aux = ux * ds;
+                        const auz = uz * ds;
                         const cxm = (px0 + px1) / 2;
                         const czm = (pz0 + pz1) / 2;
-                        const sm = (s0 + s1) / 2;
-                        const yy = (x, z) => (onDeck ? deckY(k, sm) : terrainY(x, z)) + 0.3;
+                        const yy = (x, z) => (lifted ? edgeY(k, sm, x, z) : terrainY(x, z)) + 0.27;
                         const lane = clamp(hw * 0.5, 0, 3);
                         for (const lo of ecls[k] <= 3 && hw > 5 ? [-lane, lane] : [0]) {
-                            const mx = cxm - uz * lo;
-                            const mz = czm + ux * lo;
-                            const P = (f, w) => [mx + ux * f - uz * w, 0, mz + uz * f + ux * w];
+                            const mx = cxm - auz * lo;
+                            const mz = czm + aux * lo;
+                            const P = (f, w) => [mx + aux * f - auz * w, 0, mz + auz * f + aux * w];
                             const A = [P(-1.8, -0.3), P(-1.8, 0.3), P(0.2, 0.3), P(0.2, -0.3)];
                             const H = [P(0.2, -1.1), P(0.2, 1.1), P(2.4, 0)];
                             A.forEach((v) => (v[1] = yy(v[0], v[2])));
@@ -1631,7 +1792,7 @@
                             }
                         }
                     }
-                    if (cls <= 4 && q % 2 === 0) {
+                    if (!onDeck && cls <= 4 && q % 2 === 0) {
                         const m0 = 0.25;
                         const m1 = 0.75;
                         band(
@@ -1642,7 +1803,10 @@
                             pz0 + (pz1 - pz0) * m1,
                             -0.1,
                             0.1,
-                            0.24,
+                            yRoad + 0.03,
+                            k,
+                            s0 + (s1 - s0) * m0,
+                            s0 + (s1 - s0) * m1,
                         );
                     }
                 }
@@ -1667,7 +1831,7 @@
                     const side = rng() < 0.5 ? -1 : 1;
                     const mx = (ax + bx) / 2 - tz * side * (hw + 0.7);
                     const mz = (az + bz) / 2 + tx * side * (hw + 0.7);
-                    if (!inKeepOut(mx, mz) && roadQuery(mx, mz).surf !== 'road') lamps.push([mx, terrainY(mx, mz) + 0.15, mz]);
+                    if (!inKeepOut(mx, mz) && !onAsphalt(mx, mz, 0.6)) lamps.push([mx, terrainY(mx, mz) + 0.15, mz]);
                 }
                 if (cls >= 5 && cls <= 6) {
                     for (let s = 6 + rng() * 10; s < L; s += 18 + rng() * 14) {
@@ -1675,7 +1839,7 @@
                         const side = rng() < 0.5 ? -1 : 1;
                         const mx = ax + tx * s - tz * side * (hw + sw + 0.8);
                         const mz = az + tz * s + tx * side * (hw + sw + 0.8);
-                        if (!inKeepOut(mx, mz) && roadQuery(mx, mz).surf !== 'road') trees.push([mx, terrainY(mx, mz) + 0.1, mz, rng() < 0.35 ? 1 : 0]);
+                        if (!inKeepOut(mx, mz) && !onAsphalt(mx, mz, 1.0)) trees.push([mx, terrainY(mx, mz) + 0.1, mz, rng() < 0.35 ? 1 : 0]);
                     }
                 }
                 // procedural houses fill the gaps between mapped buildings along neighbourhood streets
@@ -1689,6 +1853,46 @@
                     }
                 }
             }
+            // ---- rounded junctions: a disc as wide as the widest street fills the gaps between the squared-off road ends
+            for (const [n, e] of jn) {
+                const jx = NXs[n];
+                const jz = NZs[n];
+                if (jx < x0 - 8 || jx > x0 + CH + 8 || jz < z0 - 8 || jz > z0 + CH + 8) continue;
+                const R = e.hw + 0.2;
+                const lift = nodeLift[n];
+                const y0 = e.y + 0.003;
+                const cy0 = terrainY(jx, jz) + lift + y0;
+                const SEG = 14;
+                for (let i = 0; i < SEG; i++) {
+                    const a0 = (i / SEG) * Math.PI * 2;
+                    const a1 = ((i + 1) / SEG) * Math.PI * 2;
+                    const x1 = jx + Math.cos(a0) * R;
+                    const z1 = jz + Math.sin(a0) * R;
+                    const x2 = jx + Math.cos(a1) * R;
+                    const z2 = jz + Math.sin(a1) * R;
+                    roads.p.push(jx, cy0, jz, x2, terrainY(x2, z2) + lift + y0, z2, x1, terrainY(x1, z1) + lift + y0, z1);
+                    roads.n.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                }
+            }
+            // ---- zebra crossings on every approach to a traffic light (the pedestrians use them)
+            for (let ox = 0; ox < CH / CELL; ox++) {
+                for (let oz = 0; oz < CH / CELL; oz++) {
+                    const arr = sigCell.get(cellKey(Math.floor(x0 / CELL) + ox, Math.floor(z0 / CELL) + oz));
+                    if (!arr) continue;
+                    for (const sg of arr) {
+                        for (const dI of sg.dirs) {
+                            if (liftedEdge[dI.k] || ebr[dI.k] > 0) continue;
+                            const hwD = dI.hw;
+                            const yz = 0.12 + (7 - ecls[dI.k]) * 0.012 + 0.025;
+                            const zx0 = sg.x + dI.dx * (hwD + 2.0);
+                            const zz0 = sg.z + dI.dz * (hwD + 2.0);
+                            const zx1 = sg.x + dI.dx * (hwD + 4.6);
+                            const zz1 = sg.z + dI.dz * (hwD + 4.6);
+                            for (let o = -(hwD - 0.7); o + 0.55 <= hwD - 0.3; o += 1.15) band(dashes, zx0, zz0, zx1, zz1, o, o + 0.55, yz);
+                        }
+                    }
+                }
+            }
             // ---- OSM buildings (extruded footprints)
             const bl = bChunk.get(key) || [];
             const tmpGeos = [];
@@ -1697,49 +1901,108 @@
                 if (inKeepOut(b.cx, b.cz)) continue;
                 const pts = b.pts;
                 const np = pts.length / 2;
-                // nothing may stand on a street, side streets included: check the centre, every corner and every wall midpoint
-                let onStreet = roadQuery(b.cx, b.cz).surf !== 'off';
+                // nothing may stand on a street, side streets included: check the centre, every corner and a point every
+                // 4 m along each wall against the asphalt of every street
+                let onStreet = onAsphalt(b.cx, b.cz, 0.5);
                 for (let q = 0; q < np && !onStreet; q++) {
                     const qx = pts[2 * q];
                     const qz = pts[2 * q + 1];
                     const nx2 = pts[2 * ((q + 1) % np)];
                     const nz2 = pts[2 * ((q + 1) % np) + 1];
-                    onStreet = roadQuery(qx, qz).surf === 'road' || roadQuery((qx + nx2) / 2, (qz + nz2) / 2).surf === 'road';
+                    if (onAsphalt(qx, qz, 0.2)) {
+                        onStreet = true;
+                        break;
+                    }
+                    const steps = Math.ceil(Math.hypot(nx2 - qx, nz2 - qz) / 4);
+                    for (let st = 1; st < steps && !onStreet; st++) onStreet = onAsphalt(qx + ((nx2 - qx) * st) / steps, qz + ((nz2 - qz) * st) / steps, 0.2);
                 }
                 if (onStreet) continue;
-                const shape = new THREE.Shape();
                 let minY = 1e9;
                 let maxY = -1e9;
                 for (let q = 0; q < np; q++) {
                     const y = terrainY(pts[2 * q], pts[2 * q + 1]);
                     minY = Math.min(minY, y);
                     maxY = Math.max(maxY, y);
-                    if (q === 0) shape.moveTo(pts[0], -pts[1]);
-                    else shape.lineTo(pts[2 * q], -pts[2 * q + 1]);
                 }
                 const hTot = b.h + (maxY - minY) + 0.5;
-                const geo = new THREE.ExtrudeGeometry(shape, { depth: hTot, bevelEnabled: false });
-                geo.rotateX(-Math.PI / 2);
-                geo.translate(0, minY - 0.3, 0);
                 const baseY = minY - 0.3;
                 const col = WALL_COLORS[mod(bi * 7 + Math.floor(b.cx * 0.13), WALL_COLORS.length)];
-                for (const grp0 of geo.groups) {
-                    const target = grp0.materialIndex === 0 ? caps : walls;
-                    const pos = geo.attributes.position.array;
-                    const nor = geo.attributes.normal.array;
-                    const uv = geo.attributes.uv.array;
-                    for (let v = grp0.start; v < grp0.start + grp0.count; v++) {
-                        target.p.push(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]);
-                        target.n.push(nor[3 * v], nor[3 * v + 1], nor[3 * v + 2]);
-                        if (grp0.materialIndex !== 0) {
-                            target.u.push(uv[2 * v], uv[2 * v + 1]);
-                            // soft ambient-occlusion look: walls get darker towards the ground and lighter at the top
-                            const ao = 0.66 + 0.34 * clamp((pos[3 * v + 1] - baseY) / hTot, 0, 1);
-                            target.c.push(col[0] * ao, col[1] * ao, col[2] * ao);
+                // convex footprints (nearly all of them) are built directly, much cheaper than a general extrusion
+                let area2 = 0;
+                for (let q = 0; q < np; q++) {
+                    const q2 = (q + 1) % np;
+                    area2 += pts[2 * q] * pts[2 * q2 + 1] - pts[2 * q2] * pts[2 * q + 1];
+                }
+                const sg = area2 > 0 ? 1 : -1;
+                let convex = np >= 3 && Math.abs(area2) > 1e-6;
+                for (let q = 0; q < np && convex; q++) {
+                    const q1 = (q + 1) % np;
+                    const q2 = (q + 2) % np;
+                    const cr = (pts[2 * q1] - pts[2 * q]) * (pts[2 * q2 + 1] - pts[2 * q1 + 1]) - (pts[2 * q1 + 1] - pts[2 * q + 1]) * (pts[2 * q2] - pts[2 * q1]);
+                    if (cr * sg < -1e-3) convex = false;
+                }
+                if (convex) {
+                    const top = baseY + hTot;
+                    let uoff = Math.abs(b.cx * 7.3 + b.cz * 3.1) % 24;
+                    const AO0 = 0.66;
+                    for (let q = 0; q < np; q++) {
+                        const q1 = (q + 1) % np;
+                        const ax0 = pts[2 * q];
+                        const az0 = pts[2 * q + 1];
+                        const bx0 = pts[2 * q1];
+                        const bz0 = pts[2 * q1 + 1];
+                        const len = Math.hypot(bx0 - ax0, bz0 - az0) || 1e-6;
+                        const nx = (sg * (bz0 - az0)) / len;
+                        const nz = (-sg * (bx0 - ax0)) / len;
+                        const A0 = [ax0, baseY, az0, uoff, 0, AO0];
+                        const B0 = [bx0, baseY, bz0, uoff + len, 0, AO0];
+                        const A1 = [ax0, top, az0, uoff, hTot, 1];
+                        const B1 = [bx0, top, bz0, uoff + len, hTot, 1];
+                        uoff += len;
+                        const tris = sg > 0 ? [[A0, B1, B0], [A0, A1, B1]] : [[A0, B0, B1], [A0, B1, A1]];
+                        for (const tr3 of tris) {
+                            for (const v of tr3) {
+                                walls.p.push(v[0], v[1], v[2]);
+                                walls.n.push(nx, 0, nz);
+                                walls.u.push(v[3], v[4]);
+                                walls.c.push(col[0] * v[5], col[1] * v[5], col[2] * v[5]);
+                            }
                         }
                     }
+                    for (let q = 1; q < np - 1; q++) {
+                        const order = sg < 0 ? [0, q, q + 1] : [0, q + 1, q];
+                        for (const vi of order) {
+                            caps.p.push(pts[2 * vi], top, pts[2 * vi + 1]);
+                            caps.n.push(0, 1, 0);
+                        }
+                    }
+                } else {
+                    const shape = new THREE.Shape();
+                    for (let q = 0; q < np; q++) {
+                        if (q === 0) shape.moveTo(pts[0], -pts[1]);
+                        else shape.lineTo(pts[2 * q], -pts[2 * q + 1]);
+                    }
+                    const geo = new THREE.ExtrudeGeometry(shape, { depth: hTot, bevelEnabled: false });
+                    geo.rotateX(-Math.PI / 2);
+                    geo.translate(0, baseY, 0);
+                    for (const grp0 of geo.groups) {
+                        const target = grp0.materialIndex === 0 ? caps : walls;
+                        const pos = geo.attributes.position.array;
+                        const nor = geo.attributes.normal.array;
+                        const uv = geo.attributes.uv.array;
+                        for (let v = grp0.start; v < grp0.start + grp0.count; v++) {
+                            target.p.push(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]);
+                            target.n.push(nor[3 * v], nor[3 * v + 1], nor[3 * v + 2]);
+                            if (grp0.materialIndex !== 0) {
+                                target.u.push(uv[2 * v], uv[2 * v + 1]);
+                                // soft ambient-occlusion look: walls get darker towards the ground and lighter at the top
+                                const ao = 0.66 + 0.34 * clamp((pos[3 * v + 1] - baseY) / hTot, 0, 1);
+                                target.c.push(col[0] * ao, col[1] * ao, col[2] * ao);
+                            }
+                        }
+                    }
+                    geo.dispose();
                 }
-                geo.dispose();
                 // small houses get a hip roof, bigger flat roofs get rooftop equipment (like the buildings in 3D city maps)
                 let area = 0;
                 for (let q = 0; q < np; q++) {
@@ -1808,9 +2071,12 @@
             add2(accGeo(roads, false), roadMat);
             add2(accGeo(walks, false), walkMat);
             add2(accGeo(dashes, false), dashMat);
+            add2(accGeo(edges, false), edgeMat);
+            add2(accGeo(deckRoad, false), deckMat);
+            add2(accGeo(deckWalk, false), deckWalkMat);
             add2(accGeo(arrows, false), arrowMat);
             for (const [sx, sz, ry, lim] of signs) {
-                if (inKeepOut(sx, sz) || roadQuery(sx, sz).surf === 'road') continue;
+                if (inKeepOut(sx, sz) || onAsphalt(sx, sz, 0.4)) continue;
                 const y = terrainY(sx, sz);
                 const pole = new THREE.Mesh(signPoleGeo, signPoleMat);
                 pole.position.set(sx, y, sz);
@@ -2330,8 +2596,18 @@
                     const { sg, dI } = c;
                     h.sig = sg;
                     h.dI = dI;
-                    const x = sg.x + dI.dx * (dI.hw + 2.5) + dI.dz * (dI.hw + 0.8);
-                    const z = sg.z + dI.dz * (dI.hw + 2.5) - dI.dx * (dI.hw + 0.8);
+                    let x = sg.x + dI.dx * (dI.hw + 2.5) + dI.dz * (dI.hw + 0.8);
+                    let z = sg.z + dI.dz * (dI.hw + 2.5) - dI.dx * (dI.hw + 0.8);
+                    if (onAsphalt(x, z, 0.4)) {
+                        // a crossing street runs through that corner: try a wider corner, or leave the head out
+                        x = sg.x + dI.dx * (dI.hw + 3.5) + dI.dz * (dI.hw + 1.6);
+                        z = sg.z + dI.dz * (dI.hw + 3.5) - dI.dx * (dI.hw + 1.6);
+                        if (onAsphalt(x, z, 0.4)) {
+                            h.sig = null;
+                            h.g.visible = false;
+                            return;
+                        }
+                    }
                     h.g.position.set(x, terrainY(x, z), z);
                     h.g.rotation.y = Math.atan2(dI.dx, dI.dz); // the lamps face the traffic that arrives along this road
                     h.g.visible = true;
@@ -2358,6 +2634,12 @@
                     o.shown = true;
                     o.x = sg.x + dI.dx * (dI.hw + 3) - dI.dz * (dI.hw + 1.8);
                     o.z = sg.z + dI.dz * (dI.hw + 3) + dI.dx * (dI.hw + 1.8);
+                    if (onAsphalt(o.x, o.z, 0.4)) {
+                        o.sig = null;
+                        o.shown = false;
+                        o.mesh.visible = false;
+                        return;
+                    }
                     o.mesh.position.set(o.x, terrainY(o.x, o.z) + 0.2, o.z);
                     o.mesh.visible = true;
                 });
@@ -2635,41 +2917,74 @@
                 }
             }
         }
-        /* ---------- pedestrians: they walk the sidewalks, some cross the street; hitting one is a severe penalty ---------- */
+        /* ---------- pedestrians: they walk the sidewalks and cross only on zebra crossings, on red; hitting one is a severe penalty ---------- */
         const PED_COLORS = ['#e8e1d0', '#7fb2ff', '#ff8c7a', '#b5e07a', '#d9a6ff', '#ffd36b'];
         const peds = [];
         const PED_MAX = 22;
+        // zebra crossings next to the taxi: both ends must be real sidewalk, so nobody ever gets stuck in the street
+        let cwCache = [];
+        let cwTimer = 0;
+        function buildCrosswalks() {
+            const out = [];
+            const cx = Math.floor(car.x / CELL);
+            const cz = Math.floor(car.z / CELL);
+            for (let ox = -3; ox <= 3; ox++) {
+                for (let oz = -3; oz <= 3; oz++) {
+                    const arr = sigCell.get(cellKey(cx + ox, cz + oz));
+                    if (!arr) continue;
+                    for (const sg of arr) {
+                        for (const dI of sg.dirs) {
+                            if (liftedEdge[dI.k] || ebr[dI.k] > 0) continue;
+                            const hw = dI.hw;
+                            const mx = sg.x + dI.dx * (hw + 3.3);
+                            const mz = sg.z + dI.dz * (hw + 3.3);
+                            const nx = -dI.dz;
+                            const nz = dI.dx;
+                            const e1 = [mx + nx * (hw + 1.4), mz + nz * (hw + 1.4)];
+                            const e2 = [mx - nx * (hw + 1.4), mz - nz * (hw + 1.4)];
+                            if (roadQuery(e1[0], e1[1]).surf !== 'sidewalk') continue;
+                            if (roadQuery(e2[0], e2[1]).surf !== 'sidewalk') continue;
+                            out.push({ sg, dI, e1, e2 });
+                        }
+                    }
+                }
+            }
+            return out;
+        }
+        // seconds of red left for the traffic that arrives along this approach (0 when it is not red)
+        function redLeft(sg, g) {
+            const ph = (t + sg.off + g * 22) % SIG_CYCLE;
+            return ph >= 20 ? SIG_CYCLE - ph : 0;
+        }
         function spawnPed() {
+            if (cwCache.length && Math.random() < 0.4 && peds.filter((p) => p.cw).length < 6) {
+                const cw = cwCache[Math.floor(Math.random() * cwCache.length)];
+                if (!peds.some((p) => p.cw === cw)) {
+                    const flip = Math.random() < 0.5;
+                    const from = flip ? cw.e1 : cw.e2;
+                    const to = flip ? cw.e2 : cw.e1;
+                    peds.push({ x: from[0], z: from[1], tx: to[0], tz: to[1], cw, mode: 'wait', dx: 0, dz: 0, sp: 1.4, hit: 0, mesh: makeRider(pick(PED_COLORS)), ph: Math.random() * 6 });
+                    return;
+                }
+            }
             const a = Math.random() * Math.PI * 2;
             const r = 28 + Math.random() * 62;
             const x = car.x + Math.cos(a) * r;
             const z = car.z + Math.sin(a) * r;
             const q = roadQuery(x, z);
-            if (q.surf !== 'sidewalk' || q.edge < 0 || ebr[q.edge] > 0) return;
-            const tx = q.tx;
-            const tz = q.tz;
-            const crosser = Math.random() < 0.3;
+            if (q.surf !== 'sidewalk' || q.edge < 0 || ebr[q.edge] > 0 || liftedEdge[q.edge]) return;
             const sgn = Math.random() < 0.5 ? 1 : -1;
-            // crossers head toward the road (perpendicular, towards the centre line)
-            const toRoad = Math.sign((q.px - x) * -tz + (q.pz - z) * tx) || 1;
-            const p = {
-                x,
-                z,
-                dx: crosser ? -tz * toRoad : tx * sgn,
-                dz: crosser ? tx * toRoad : tz * sgn,
-                crossing: crosser,
-                seenRoad: false,
-                sp: 1.1 + Math.random() * 0.7,
-                hit: 0,
-                mesh: makeRider(pick(PED_COLORS)),
-                ph: Math.random() * 6,
-            };
-            peds.push(p);
+            peds.push({ x, z, dx: q.tx * sgn, dz: q.tz * sgn, mode: 'walk', sp: 1.1 + Math.random() * 0.7, hit: 0, mesh: makeRider(pick(PED_COLORS)), ph: Math.random() * 6 });
         }
         function updatePeds(dt) {
             if (mode !== 'play') {
                 while (peds.length) scene.remove(peds.pop().mesh);
                 return;
+            }
+            cwTimer -= dt;
+            if (cwTimer <= 0) {
+                cwTimer = 2;
+                cwCache = buildCrosswalks();
             }
             const dens = clamp(0.25 + hourTraffic(tod) * 0.75, 0, 1) * (0.35 + 0.65 * daylight());
             const want = Math.round(4 + (PED_MAX - 4) * dens);
@@ -2683,19 +2998,35 @@
                     continue;
                 }
                 if (p.hit) continue;
+                if (p.mode === 'wait') {
+                    // stand on the kerb until the traffic of this approach has red and there is enough of it left to cross
+                    const g = p.cw.sg.g.get(p.cw.dI.k);
+                    if (g !== undefined && redLeft(p.cw.sg, g) > 11) p.mode = 'cross';
+                    continue;
+                }
+                if (p.mode === 'cross') {
+                    const ddx = p.tx - p.x;
+                    const ddz = p.tz - p.z;
+                    const dd = Math.hypot(ddx, ddz);
+                    const mv = p.sp * dt;
+                    if (dd <= mv) {
+                        p.x = p.tx;
+                        p.z = p.tz;
+                        p.mode = 'walk'; // reached the far kerb: carries on along that sidewalk
+                        const sgn = Math.random() < 0.5 ? 1 : -1;
+                        p.dx = p.cw.dI.dx * sgn;
+                        p.dz = p.cw.dI.dz * sgn;
+                        p.cw = null;
+                    } else {
+                        p.x += (ddx / dd) * mv;
+                        p.z += (ddz / dd) * mv;
+                    }
+                    continue;
+                }
                 const nx = p.x + p.dx * p.sp * dt;
                 const nz = p.z + p.dz * p.sp * dt;
                 const q = roadQuery(nx, nz);
-                if (p.crossing) {
-                    if (q.surf === 'road') p.seenRoad = true;
-                    else if (p.seenRoad && q.surf === 'sidewalk') {
-                        p.crossing = false; // made it across: now walks along the far sidewalk
-                        p.dx = q.tx;
-                        p.dz = q.tz;
-                    }
-                    p.x = nx;
-                    p.z = nz;
-                } else if (q.surf === 'sidewalk') {
+                if (q.surf === 'sidewalk' && !(q.edge >= 0 && liftedEdge[q.edge])) {
                     p.x = nx;
                     p.z = nz;
                 } else {
@@ -3002,7 +3333,7 @@
             ['WAMV', 'wamv'], ['Almighty Nakagawa', 'almighty-nakagawa'], ['Ashita ga Kawaru', 'ashita-ga-kawaru'], ['Menu de Dieu', 'menu-de-dieu'],
         ];
         // the songs live on the portfolio site; this standalone game plays them from there
-        const AUDIO_BASE = STANDALONE ? 'https://bsenzio.github.io/portfolio/assets/audio/music/' : 'assets/audio/music/';
+        const AUDIO_BASE = STANDALONE ? 'https://bsenzio-savinob.com/assets/audio/music/' : 'assets/audio/music/';
         const radioEl = new Audio();
         radioEl.preload = 'none';
         let radioOn = false;
@@ -5076,6 +5407,14 @@
         function updateScene() {
             car.y = surfaceY(car.x, car.z) + 0.2;
             refRel = car.y - 0.2 - terrainY(car.x, car.z);
+            {
+                const target = bridgeAbove(car.x, car.z) ? 0.25 : 1;
+                deckFade += (target - deckFade) * 0.2;
+                if (Math.abs(deckMat.opacity - deckFade) > 0.01) {
+                    deckMat.opacity = deckWalkMat.opacity = deckFade;
+                    deckMat.transparent = deckWalkMat.transparent = deckFade < 0.99;
+                }
+            }
             updateChunks(1);
             applyDaylight();
             const sunA = (Math.PI * (tod - 6)) / 12;
@@ -5083,7 +5422,7 @@
             moonMesh.position.set(-Math.cos(sunA) * 300, -Math.sin(sunA) * 240, -220);
             for (const c of traffic) {
                 if (!c.active) continue;
-                const cy = ebr[c.k] > 0 ? deckY(c.k, c.dir === 0 ? c.u : elen[c.k] - c.u) : terrainY(c.x, c.z);
+                const cy = liftedEdge[c.k] ? edgeY(c.k, c.dir === 0 ? c.u : elen[c.k] - c.u, c.x, c.z) : terrainY(c.x, c.z);
                 c.mesh.position.set(c.x, cy + 0.2, c.z);
                 if (c.bar) {
                     const on = Math.floor(t * 4) % 2 === 0; // patrol light bar
@@ -5235,12 +5574,16 @@
             groundMat.map = on ? groundTex : null;
             roadMat.map = on ? roadTex : null;
             walkMat.map = on ? walkTex : null;
+            deckMat.map = on ? roadTex : null;
+            deckWalkMat.map = on ? walkTex : null;
+            deckMat.color.setHex(on ? 0x6a6d78 : gfxOrig.road);
+            deckWalkMat.color.setHex(on ? 0xa8a49a : gfxOrig.walk);
             bldWallMat.map = on ? wallTex : null;
             groundMat.color.setHex(on ? 0x7d8a62 : gfxOrig.ground);
             roadMat.color.setHex(on ? 0x6a6d78 : gfxOrig.road);
             walkMat.color.setHex(on ? 0xa8a49a : gfxOrig.walk);
             bldRoofMat.color.setHex(on ? 0x8a5a48 : gfxOrig.roof);
-            [groundMat, roadMat, walkMat, bldWallMat, bldRoofMat].forEach((m) => (m.needsUpdate = true));
+            [groundMat, roadMat, walkMat, deckMat, deckWalkMat, bldWallMat, bldRoofMat].forEach((m) => (m.needsUpdate = true));
             canvas.style.imageRendering = on ? 'pixelated' : '';
             if (gfxBtn) gfxBtn.textContent = `GFX · ${gfx === 'doom' ? 'DOOM' : 'ASCII'}`;
         }
