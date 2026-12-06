@@ -197,6 +197,7 @@ window.addQroRelief = function (THREE, scene, camera, terrain, height) {
             geometry.setIndex(indices);
             geometry.computeVertexNormals();
             const relief = new THREE.Mesh(geometry, material);
+            if (window.UBR_DRIVE) relief.layers.set(1);
             relief.renderOrder = -10;
             scene.add(relief);
         }
@@ -315,6 +316,7 @@ window.createQroSky = function (THREE, scene) {
         }),
     );
     sky.frustumCulled = false;
+    if (window.UBR_DRIVE) sky.layers.set(1);
     sky.renderOrder = -100;
     scene.add(sky);
     new THREE.TextureLoader().load('assets/map/day-sky.webp', (texture) => {
@@ -492,6 +494,7 @@ window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, 
                             geo.setAttribute('facadeStyle', new THREE.Uint8BufferAttribute(styles, 1));
                         if (geo) g.add(new THREE.Mesh(geo, mat));
                     }
+                    if (window.UBR_DRIVE) g.traverse(object => object.layers.set(1));
                     scene.add(g);
                     visible.set(key, g);
                     if (--budget === 0) return;

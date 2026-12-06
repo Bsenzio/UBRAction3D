@@ -94,7 +94,7 @@ window.createQroModels = function (THREE, loadScript) {
         });
     }
     streetPeople.push(...originalCivilians);
-    const base = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
+    const base = './js/vendor/three-r128/';
     let loader;
     let skeletonUtils;
     function source(name) {

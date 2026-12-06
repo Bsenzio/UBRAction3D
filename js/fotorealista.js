@@ -3,6 +3,9 @@
 (() => {
     const labels = {
         es: {
+            drive: 'Manejar el ORA en Los Arcos', local: 'Continuar con el paisaje local', exit: 'Salir de la conducción',
+            overlay: 'Paisaje de Google Maps · Carretera y modelos de UBR Action', offline: 'Conducción con el paisaje local',
+            waiting: 'Paisaje local mientras carga Google Maps',
             loading: 'Conectando con Google Maps…', tiles: 'Cargando la vista de Los Arcos…',
             error: 'Revisa la conexión, la facturación, las restricciones de la clave y que Map Tiles API esté habilitada.',
             quota: 'Google indicó que se alcanzó una cuota del proyecto.',
@@ -10,6 +13,9 @@
             partial: 'Algunas zonas no se pudieron cargar. Puedes desplazarte o reconectar el visor.',
         },
         en: {
+            drive: 'Drive the ORA at Los Arcos', local: 'Continue with local scenery', exit: 'Exit drive',
+            overlay: 'Scenery by Google Maps · Road and models by UBR Action', offline: 'Driving with local scenery',
+            waiting: 'Local scenery while Google Maps loads',
             back: 'Back to UBR Action', title: 'Photorealistic Querétaro',
             intro: 'Start at Bernardo Quintana and Los Arcos. Explore the city and state at the level of detail available from Google Maps.',
             key: 'Map Tiles API key', open: 'Open 3D map', setup: 'Set up a Google Cloud project',
@@ -22,6 +28,9 @@
             partial: 'Some areas could not load. You can move the camera or reconnect.',
         },
         ja: {
+            drive: 'ロス・アルコスでORAを運転', local: 'ローカルの風景で続ける', exit: '運転を終了',
+            overlay: '風景：Google マップ · 道路とモデル：UBR Action', offline: 'ローカルの風景で運転中',
+            waiting: 'Google マップの読み込み中はローカルの風景を表示',
             back: 'UBR Actionに戻る', title: 'ケレタロの3D実写地図',
             intro: 'ベルナルド・キンタナ通りとロス・アルコスから出発し、Google マップで提供される解像度で市内や州内を探索できます。',
             key: 'Map Tiles API キー', open: '3D地図を開く', setup: 'Google Cloud プロジェクトの設定',
@@ -50,9 +59,12 @@
     const cdn = 'https://cdn.jsdelivr.net/npm/cesium@1.134.1/Build/Cesium/';
     let viewer;
     let session = 0;
+    let game, tileVisible = false;
+    const driveRequested = new URLSearchParams(location.search).has('drive');
 
     byId('origin').textContent = location.origin + '/*';
     open.disabled = false;
+    if (driveRequested) open.textContent = strings.drive;
     async function loadRenderer() {
         if (window.Cesium) return;
         window.CESIUM_BASE_URL = cdn;
@@ -93,6 +105,7 @@
         if (viewer) viewer.destroy();
         viewer = undefined;
         byId('map').replaceChildren();
+        byId('map').style.filter = '';
         byId('credits').replaceChildren();
         byId('controls').hidden = true;
         footer.hidden = true;
@@ -100,7 +113,60 @@
         open.disabled = false;
         field.value = '';
         status.textContent = message;
+        if (game) {
+            byId('drive-credit').textContent = strings.offline;
+            byId('local').hidden = true;
+            game.focus();
+        }
     }
+    function startDrive() {
+        if (!viewer || game) return;
+        const C = window.Cesium;
+        const position = new C.Cartesian3();
+        viewer.useDefaultRenderLoop = false;
+        viewer.scene.requestRenderMode = false;
+        viewer.scene.screenSpaceCameraController.enableInputs = false;
+        let hadTiles = null, lastBrightness = -1;
+        window.ubrDriveCamera = (lat, lon, height, forward, fov, aspect, daylight, paused) => {
+            if (!viewer || paused) return false;
+            // WGS84 ellipsoid height = orthometric height + geoid undulation.
+            // Interpolate the NGA EGM96 quarter-degree cells enclosing the Los Arcos pilot.
+            const u = C.Math.clamp((lon + 100.5) * 4, 0, 1), v = C.Math.clamp((lat - 20.5) * 4, 0, 1);
+            const geoid = C.Math.lerp(C.Math.lerp(-9.640, -9.077, u), C.Math.lerp(-10.173, -9.762, u), v);
+            C.Cartesian3.fromDegrees(lon, lat, height + geoid, undefined, position);
+            viewer.resize();
+            viewer.camera.setView({ destination: position, orientation: {
+                heading: Math.atan2(forward.x, -forward.z),
+                pitch: Math.asin(C.Math.clamp(forward.y, -1, 1)), roll: 0,
+            } });
+            const vfov = C.Math.toRadians(fov);
+            viewer.camera.frustum.fov = aspect > 1 ? 2 * Math.atan(Math.tan(vfov / 2) * aspect) : vfov;
+            tileVisible = false;
+            viewer.render();
+            if (tileVisible !== hadTiles) {
+                byId('drive-credit').textContent = tileVisible ? strings.overlay : strings.waiting;
+                hadTiles = tileVisible;
+            }
+            const brightness = Math.round(35 + 65 * daylight);
+            if (brightness !== lastBrightness) {
+                byId('map').style.filter = 'brightness(' + brightness + '%)';
+                lastBrightness = brightness;
+            }
+            return tileVisible;
+        };
+        game = document.createElement('iframe');
+        game.id = 'game';
+        game.title = strings.drive;
+        game.src = './index.html?drive';
+        game.onload = () => game.focus();
+        document.body.classList.add('driving');
+        document.body.append(game);
+        byId('drivebar').hidden = false;
+        byId('drive-credit').textContent = strings.waiting;
+    }
+    byId('drive').onclick = startDrive;
+    byId('local').onclick = () => disconnect();
+    window.addEventListener('offline', () => { if (game && viewer) disconnect(); });
     byId('close').onclick = () => { disconnect(); field.focus(); };
     window.addEventListener('pagehide', () => disconnect());
     byId('connect').onsubmit = async (event) => {
@@ -132,6 +198,7 @@
             key = '';
             const tiles = await C.Cesium3DTileset.fromUrl(resource, { showCreditsOnScreen: true });
             if (token !== session) { tiles.destroy(); return; }
+            tiles.tileVisible.addEventListener(() => { tileVisible = true; });
             tiles.tileFailed.addEventListener(() => { status.textContent = strings.partial; });
             tiles.initialTilesLoaded.addEventListener(() => {
                 if (status.textContent === strings.tiles) status.textContent = '';
@@ -143,6 +210,7 @@
             status.textContent = strings.tiles;
             byId('arcos').focus();
             viewer.scene.requestRender();
+            if (driveRequested) startDrive();
         } catch (error) {
             if (token === session) disconnect(error?.statusCode === 429 ? strings.quota : strings[phase]);
         }

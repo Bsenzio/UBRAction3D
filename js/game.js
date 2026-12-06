@@ -23,7 +23,7 @@
     canvas.setAttribute('aria-hidden', 'true');
     document.body.prepend(canvas);
 
-    const THREE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+    const THREE_URL = './js/vendor/three-r128/three.min.js';
     const load = (src) =>
         window.portfolioPerformance && window.portfolioPerformance.loadScript
             ? window.portfolioPerformance.loadScript(src)
@@ -62,7 +62,7 @@
         const ctx = canvas.getContext('2d');
         let renderer;
         try {
-            renderer = new THREE.WebGLRenderer({ antialias: STANDALONE, powerPreference: STANDALONE ? 'high-performance' : 'low-power' });
+            renderer = new THREE.WebGLRenderer({ alpha: !!window.UBR_DRIVE, antialias: STANDALONE, powerPreference: STANDALONE ? 'high-performance' : 'low-power' });
         } catch (e) {
             canvas.remove();
             return;
@@ -589,6 +589,7 @@
             { name: 'Parque Milenio III', lat: 20.59431, lng: -100.3501, w: 40, build: buildPark },
         ];
         const N = SPOTS.length;
+        const startingSpot = SPOTS[window.UBR_LOS_ARCOS ? 0 : 1];
         // Dispatch zones (real centres): ride requests are generated from the zone the driver is in.
         const ZONES = [
             { name: 'Centro Histórico', lat: 20.5925, lng: -100.3925 },
@@ -1703,7 +1704,7 @@
         }
         function initWorld() {
             window.addQroRelief?.(THREE, scene, camera, TERR, terrainY);
-            const S = SPOTS[1]; // start next to Jardín Zenea
+            const S = startingSpot;
             car.x = S.parkX;
             car.z = S.parkZ;
             car.th = Math.atan2(-S.tz, S.tx);
@@ -2445,7 +2446,9 @@
                 }
                 const ground = accGeo(a, false);
                 ground.setIndex(indices);
-                grp.add(new THREE.Mesh(ground, groundMat));
+                const groundTile = new THREE.Mesh(ground, groundMat);
+                if (window.UBR_DRIVE) groundTile.layers.set(1);
+                grp.add(groundTile);
             }
             // ---- roads, sidewalks, lane dashes, lamps and trees
             const roads = accNew();
@@ -5546,6 +5549,7 @@
             const links = document.createElement('div');
             links.style.cssText = 'position:relative;display:flex;justify-content:center;flex-wrap:wrap';
             for (const [href, labels] of [
+                ['./fotorealista.html?drive', { es: 'Manejar el ORA en Los Arcos', en: 'Drive the ORA at Los Arcos', ja: 'ロス・アルコスでORAを運転' }],
                 ['./catalogo.html', { es: 'Catálogo 3D', en: '3D catalog', ja: '3Dカタログ' }],
                 ['./fotorealista.html', { es: 'Querétaro fotorrealista', en: 'Photorealistic Querétaro', ja: 'ケレタロの3D実写地図' }],
             ]) {
@@ -7361,6 +7365,30 @@
             titleEl.hidden = true;
             showIntro();
         }
+        // Streaming changes the view only. Floor contact, collisions and shift state use the local game world.
+        const driveCamera = window.UBR_DRIVE;
+        const driveDirection = new THREE.Vector3();
+        let streamedView = null, localFar;
+        function renderDrivingScene() {
+            if (driveCamera) {
+                localFar ??= camera.far;
+                camera.getWorldDirection(driveDirection);
+                const pos = camera.position;
+                const streamed = driveCamera(LAT0 - pos.z * SCALE / 110574, LNG0 + pos.x * SCALE / GEO_X,
+                    Y0 + pos.y / EXAG, driveDirection, camera.fov, camera.aspect, daylight(), mapOpen);
+                if (streamed !== streamedView) {
+                    streamedView = streamed;
+                    if (streamed) camera.layers.disable(1); else camera.layers.enable(1);
+                    camera.far = streamed ? 95 : localFar;
+                    camera.updateProjectionMatrix();
+                    document.documentElement.classList.toggle('ubr-driving', streamed);
+                }
+            }
+            const background = scene.background;
+            if (streamedView) scene.background = null;
+            try { renderer.render(scene, camera); }
+            finally { scene.background = background; }
+        }
         function beginGame() {
             mode = 'play';
             {
@@ -7375,6 +7403,11 @@
                         if (eone[q.edge] !== 0) th = Math.atan2(-q.tz * eone[q.edge], q.tx * eone[q.edge]); // one-way: face the allowed direction
                         else if (Math.cos(angDiff(th, car.th)) < 0) th += Math.PI;
                         car.th = th;
+                        if (window.UBR_LOS_ARCOS) {
+                            const lane = clamp(edgeWidth(q.edge) * 0.25, 1.3, 3);
+                            car.x += Math.sin(th) * lane;
+                            car.z += Math.cos(th) * lane;
+                        }
                     }
                     camTh = car.th;
                     car.v = 0;
@@ -7428,7 +7461,7 @@
                 hud.hidden = true;
             }
             try {
-                if (on && !document.fullscreenElement && navigator.userActivation?.isActive !== false && document.documentElement.requestFullscreen) {
+                if (on && !window.UBR_DRIVE && !document.fullscreenElement && navigator.userActivation?.isActive !== false && document.documentElement.requestFullscreen) {
                     document.documentElement.requestFullscreen().catch(() => {});
                 } else if (!on && document.fullscreenElement) {
                     document.exitFullscreen().catch(() => {});
@@ -7530,7 +7563,7 @@
                     updateHud();
                     lastHudMs = now;
                 }
-                renderer.render(scene, camera);
+                renderDrivingScene();
                 return;
             }
             updateClip();
@@ -7673,7 +7706,7 @@
         loadMapData()
             .then(async () => {
                 placeSpots();
-                const S0 = SPOTS[1];
+                const S0 = startingSpot;
                 const [t0x, t0z] = bTileOfChunk(Math.floor(S0.parkX / CH), Math.floor(S0.parkZ / CH));
                 for (let tries = 0; tries < 80; tries++) {
                     let ok = true;
@@ -7687,6 +7720,7 @@
                     const boot = document.getElementById('boot');
                     if (boot) boot.remove();
                     setFull(true);
+                    if (window.UBR_LOS_ARCOS) beginGame();
                     render(true);
                 }
             })

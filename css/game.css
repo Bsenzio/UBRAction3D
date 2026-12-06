@@ -1,6 +1,8 @@
 /* UBR Action 3D: the game's HUD and screens, extracted from the portfolio stylesheet */
 html, body { margin: 0; height: 100%; overflow: hidden; background: #050a14; color: #dce9f6; font-family: 'DM Sans', system-ui, sans-serif; }
 .ubr3d-gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+html.ubr-driving, html.ubr-driving body { background: transparent; }
+html.ubr-driving .ubr-mapwrap { display: none; }
 canvas.ascii-city { display: none !important; }
 .ubr-modes, .ascii-fs { display: none !important; }
 #boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: 5000; background: #050a14; color: #8debdc; font: 700 13px 'Orbitron', sans-serif; letter-spacing: .3em; }
