@@ -51,6 +51,9 @@ window.createOraCockpit = function (THREE, scene, camera, models, hud) {
     const roadFov = camera.fov;
     models.placeScenery(root,'ora-cockpit',0,0,0,0,model => {
         wheel = model.getObjectByName('SteeringWheel');
+        // Set the adjustable column below the cluster sightline at the driver's eye point.
+        wheel.position.y -= .042;
+        wheel.scale.setScalar(.88);
         for (const [name,side] of [['Left',-1],['Right',1]]) {
             const grip = model.getObjectByName(name+'Grip');
             hands.push({grip, neutral:grip.position.clone(), wrist:model.getObjectByName(name+'Wrist'),
