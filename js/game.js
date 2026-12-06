@@ -1789,6 +1789,36 @@
         }
 
         const chunks = new Map();
+        function placeTacoStand(group, segs, x0, z0, lamps, signs, trees, rng) {
+            if (!models || rng() > 0.48) return;
+            for (let i = 0; i < segs.length; i += 2) {
+                const k = segs[i], j = segs[i + 1], pts = epts[k];
+                if (ecls[k] < 3 || ecls[k] > 6 || liftedEdge[k] || eflag[k] & 2 || !WALK_W[ecls[k]]) continue;
+                const ax = pts[j * 2], az = pts[j * 2 + 1];
+                const dx = pts[j * 2 + 2] - ax, dz = pts[j * 2 + 3] - az;
+                const len = Math.hypot(dx, dz);
+                if (len < 12) continue;
+                const tx = dx / len, tz = dz / len;
+                const side = rng() < 0.5 ? -1 : 1;
+                const offset = (edgeWidth(k) / 2 + WALK_W[ecls[k]] + 1.15) * side;
+                const x = ax + dx / 2 - tz * offset, z = az + dz / 2 + tx * offset;
+                if (x < x0 + 3 || x > x0 + CH - 3 || z < z0 + 3 || z > z0 + CH - 3 || inKeepOut(x, z) || onAsphalt(x, z, 2.5)) continue;
+                if (lamps.concat(trees).some(([px, , pz]) => Math.hypot(x - px, z - pz) < 2.4) ||
+                    signs.some(([px, pz]) => Math.hypot(x - px, z - pz) < 2.4)) continue;
+                const corners = [];
+                let clear = true;
+                const y = terrainY(x, z);
+                for (const [u, v] of [[-1.55, -1], [1.55, -1], [1.55, 1], [-1.55, 1], [0, 0], [-1.55, 0], [1.55, 0], [0, -1], [0, 1]]) {
+                    const px = x + tx * u - tz * v, pz = z + tz * u + tx * v;
+                    if (insideBuilding(px, pz) || Math.abs(terrainY(px, pz) - y) > 0.15) clear = false;
+                    if (corners.length < 8) corners.push(px, pz);
+                }
+                if (!clear) continue;
+                indexObstacle(corners, group);
+                models.placeStand(group, rng() < .5 ? 'puesto_pastor' : 'puesto_guisado', x, y + .06, z, -Math.atan2(tz, tx));
+                return;
+            }
+        }
         function buildChunk(cx, cz) {
             const key = chunkKey(cx, cz);
             const grp = new THREE.Group();
@@ -2286,6 +2316,13 @@
                 const h = cls >= 5 ? 4.5 + r3 * 4 : 7 + r3 * 7;
                 const gy = terrainY(cxh, czh) - 0.2;
                 emitBox(walls, caps, cxh, czh, w, d, Math.atan2(tz, tx), gy, h, WALL_COLORS[Math.floor(r3 * 7) % 7]);
+                if (models) {
+                    const corners = [];
+                    for (const [u, v] of [[-w/2, -d/2], [w/2, -d/2], [w/2, d/2], [-w/2, d/2]]) {
+                        corners.push(cxh + tx * u - tz * v, czh + tz * u + tx * v);
+                    }
+                    indexObstacle(corners, grp);
+                }
             }
             const add2 = (geo, material) => {
                 if (geo) grp.add(new THREE.Mesh(geo, material));
@@ -2339,6 +2376,7 @@
                 grp.add(tr, cr);
             }
             scene.add(grp);
+            placeTacoStand(grp, segs, x0, z0, lamps, signs, trees, rng);
             if (followSun) grp.traverse((mesh) => {
                 if (!mesh.isMesh) return;
                 mesh.receiveShadow = true;
@@ -2358,7 +2396,7 @@
             }
             g.traverse((o) => {
                 if (o.isInstancedMesh) o.dispose();
-                if (o.isMesh && o.geometry && o.geometry !== poleGeo && o.geometry !== signPoleGeo && o.geometry !== signDiscGeo && o.geometry !== bulbGeo && o.geometry !== trunkGeo && o.geometry !== crownGeo) {
+                if (o.isMesh && !o.userData.sharedStreetAsset && o.geometry && o.geometry !== poleGeo && o.geometry !== signPoleGeo && o.geometry !== signDiscGeo && o.geometry !== bulbGeo && o.geometry !== trunkGeo && o.geometry !== crownGeo) {
                     o.geometry.dispose();
                 }
             });
@@ -2470,6 +2508,11 @@
             box(carGroup, 0.12, 0.08, 0.12, reverseLens, -2.02, 0.67, side * 0.29);
         }
         const wheelPivots = [];
+        const plateX = -bodyMesh.scale.x - 0.012;
+        box(carGroup, 0.036, 0.20, 0.58, mat('#16202b'), plateX, 0.77, 0);
+        const plateLogo = new THREE.TextureLoader().load('assets/images/ubr-action-logo.png');
+        const platePrint = new THREE.MeshBasicMaterial({ map: plateLogo, transparent: true, depthWrite: false });
+        add(carGroup, new THREE.PlaneGeometry(0.54, 0.166), platePrint, plateX - 0.02, 0.77, 0).rotation.y = -Math.PI / 2;
         [
             [1.28, 0.85],
             [1.28, -0.85],
@@ -2505,6 +2548,7 @@
         const riderBody = new THREE.CylinderGeometry(0.22, 0.26, 1, 8);
         const riderHead = new THREE.SphereGeometry(0.21, 8, 6);
         const pedestrianModels = ['student', 'office', 'vendor', 'neighbour', 'elder', 'market', 'driver', 'commuter'];
+        if (models) pedestrianModels.push('taquero', 'baker', 'barista', 'mechanic', 'gardener', 'courier', 'nurse', 'teacher', 'builder', 'graduate');
         let pedestrianIndex = 0;
         let officerIndex = 0;
         function makeRider(color, role) {
@@ -2678,7 +2722,7 @@
             combi: { len: 4.9, wid: 1.95, h: 2.1, vm: 0.9, acc: 4, w: 3, maxCls: 5 },
             bus: { len: 10.5, wid: 2.55, h: 3.2, vm: 0.75, acc: 2.6, w: 3, maxCls: 4 },
             cargo: { len: 8.6, wid: 2.5, h: 3.2, vm: 0.8, acc: 3, w: 3, maxCls: 4 },
-            trailer: { len: 17, wid: 2.6, h: 3.5, vm: 0.7, acc: 2, w: 2, maxCls: 3 },
+            trailer: { len: 17, wid: 2.6, h: 3.5, vm: 0.7, acc: 2, w: models ? 3 : 2, maxCls: 3 },
             moto: { len: 2.1, wid: 0.8, h: 1.6, vm: 1.1, acc: 6, w: 2, maxCls: 6 },
         };
         const VEH_COLORS = {
@@ -2694,6 +2738,17 @@
         const trafficLamp = new THREE.BoxGeometry(0.12, 0.28, 0.4);
         const glassMat = mat('#1d2a3a');
         const darkMat = mat('#16191f');
+        const patrolSign = document.createElement('canvas');
+        patrolSign.width = 512;
+        patrolSign.height = 96;
+        const signInk = patrolSign.getContext('2d');
+        signInk.fillStyle = '#e8eeed';
+        signInk.fillRect(0, 0, 512, 96);
+        signInk.fillStyle = '#17364e';
+        signInk.font = 'bold 53px Arial';
+        signInk.textAlign = 'center';
+        signInk.fillText('LaTira QRO S.A.', 256, 66);
+        const patrolLettering = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(patrolSign) });
         // every vehicle faces +x; its centre is the origin
         function buildVehicle(type, color) {
             const g = new THREE.Group();
@@ -2716,6 +2771,9 @@
             } else if (type === 'police') {
                 box(4.6, 0.95, 1.9, body, 0, 0.78, 0);
                 box(4.62, 0.3, 1.92, mat('#2b57b8'), 0, 0.6, 0);
+                for (const side of [-1, 1]) {
+                    add(g, new THREE.PlaneGeometry(2.1, 0.39), patrolLettering, 0, 0.95, side * 0.961).rotation.y = side === 1 ? 0 : Math.PI;
+                }
                 box(2.2, 0.8, 1.7, glassMat, -0.2, 1.55, 0);
                 const red = new THREE.MeshStandardMaterial({ color: '#ff2b2b', emissive: '#ff2b2b', emissiveIntensity: 1.5 });
                 const blue = new THREE.MeshStandardMaterial({ color: '#2b6bff', emissive: '#2b6bff', emissiveIntensity: 0.2 });
@@ -2779,15 +2837,18 @@
                 const j = Math.floor(rr() * (i + 1));
                 [kinds[i], kinds[j]] = [kinds[j], kinds[i]];
             }
+            const counts = {};
             kinds.forEach((type, i) => {
                 const pal = VEH_COLORS[type];
                 const color = pal[i % pal.length];
                 const g = buildVehicle(type, color);
-                const model = type === 'car' ? (i % 2 ? 'sedan_a' : 'sedan_b') : type;
+                const index = counts[type] || 0;
+                counts[type] = index + 1;
+                const [model, len, wid] = models?.vehicleVariant(type, index) || [type, VEH[type].len, VEH[type].wid];
                 models?.queue(g, 'veh_' + model, color);
                 g.visible = false;
                 scene.add(g);
-                traffic.push({ mesh: g, bar: g.userData.bar || null, type, color, len: VEH[type].len, wid: VEH[type].wid, active: false, k: 0, dir: 0, u: 0, x: 0, z: 0, fx: 1, fz: 0, v: 0, hold: 0, yaw: 0 });
+                traffic.push({ mesh: g, bar: g.userData.bar || null, type, color, len, wid, active: false, k: 0, dir: 0, u: 0, x: 0, z: 0, fx: 1, fz: 0, v: 0, hold: 0, yaw: 0 });
             });
         }
         /* ---------- traffic lights: 44 s cycle, two phases; heads are a pool placed at the junctions near the taxi ---------- */
@@ -2944,12 +3005,13 @@
             c.fx = tx;
             c.fz = tz;
         }
-        function nextArc(node, fromEdge) {
+        function nextArc(node, fromEdge, type) {
             const opts = [];
             for (let i = adjStart[node]; i < adjStart[node + 1]; i++) {
                 const arc = adjArcs[i];
                 const k = arc >> 1;
-                if (k === fromEdge || ecls[k] > 6 || eflag[k] & 2) continue;
+                if (k === fromEdge || ecls[k] > VEH[type].maxCls || eflag[k] & 2) continue;
+                if (type === 'trailer' && !isTruckRoad(k)) continue;
                 opts.push(arc);
             }
             return opts.length ? opts[Math.floor(simulationRandom() * opts.length)] : -1;
@@ -2961,7 +3023,7 @@
                 const s = snapRoad(car.x + Math.cos(ang) * dist, car.z + Math.sin(ang) * dist, 40, VEH[c.type].maxCls);
                 if (!s) continue;
                 const k = s.k;
-                if ((c.type === 'cargo' || c.type === 'trailer') && tries < 11 && !isTruckRoad(k)) continue;
+                if ((c.type === 'trailer' || (c.type === 'cargo' && tries < 11)) && !isTruckRoad(k)) continue;
                 const dir = eone[k] === 1 ? 0 : eone[k] === -1 ? 1 : simulationRandom() < 0.5 ? 0 : 1;
                 c.k = k;
                 c.dir = dir;
@@ -3062,7 +3124,7 @@
                 if (c.u >= elen[c.k]) {
                     // end of this road segment: take one of the roads that leave the junction
                     const node = c.dir === 0 ? eb[c.k] : ea[c.k];
-                    const next = nextArc(node, c.k);
+                    const next = nextArc(node, c.k, c.type);
                     if (next < 0) {
                         placeTraffic(c);
                         continue;
@@ -4722,6 +4784,14 @@
             '<span class="pad">Gamepad: <b>RT</b> gas · <b>LT</b> brake · stick steer · <b>A</b> start / accept · <b>B</b> decline · <b>Y</b> online · <b>Start</b> map<br/></span>' +
             'Go online, get requests from the zone you are in, pick riders up at the glowing markers and follow the GPS.</p>';
         document.body.append(titleEl);
+        if (models) {
+            const catalogLink = document.createElement('a');
+            catalogLink.href = './catalogo.html';
+            catalogLink.textContent = { es: 'Catálogo 3D', en: '3D catalog', ja: '3Dカタログ' }[gameLang()];
+            catalogLink.style.cssText = 'pointer-events:auto;position:relative;color:#b7ecda;font:600 14px system-ui;padding:.5rem';
+            catalogLink.addEventListener('pointerdown', (event) => event.stopPropagation());
+            titleEl.append(catalogLink);
+        }
         titleEl.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'touch') lastInput = 'touch';
             startPlay();
@@ -6522,7 +6592,7 @@
                 hud.hidden = true;
             }
             try {
-                if (on && document.documentElement.requestFullscreen) {
+                if (on && !document.fullscreenElement && navigator.userActivation?.isActive !== false && document.documentElement.requestFullscreen) {
                     document.documentElement.requestFullscreen().catch(() => {});
                 } else if (!on && document.fullscreenElement) {
                     document.exitFullscreen().catch(() => {});

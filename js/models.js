@@ -14,6 +14,16 @@ window.createQroModels = function (THREE, loadScript) {
         commuter: ['ped_woman', 'commuter', 0.93, 1.02],
         officer: ['ped_officer', null, 1, 1],
         traffic_officer: ['ped_man', 'traffic_officer', 1.10, 1.03],
+        taquero: ['ped_cook', null, 1, 1],
+        baker: ['ped_cook', 'baker', 0.93, 1.05],
+        barista: ['ped_cook', 'barista', 0.88, 0.97],
+        mechanic: ['ped_worker', null, 1.04, 1.02],
+        gardener: ['ped_worker', 'gardener', 1.13, 0.97],
+        courier: ['ped_worker', 'courier', 0.91, 1.04],
+        nurse: ['ped_woman', 'nurse', 0.98, 1.08],
+        teacher: ['ped_woman', 'teacher', 1.07, 1.01],
+        builder: ['ped_man', 'builder', 1.17, 1.05],
+        graduate: ['ped_man', 'graduate', 0.92, 1.01],
     };
     const base = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
     let loader;
@@ -100,9 +110,12 @@ window.createQroModels = function (THREE, loadScript) {
                     mixer.stopAllAction();
                     mixer.uncacheRoot(model);
                     model.traverse((node) => { if (node.isSkinnedMesh) node.skeleton.dispose(); });
-                    materials.forEach((used, original) => { if (used !== original) used.dispose(); });
                 });
             }
+            group.addEventListener('removed', function releaseMaterials() {
+                group.removeEventListener('removed', releaseMaterials);
+                materials.forEach((used, original) => { if (used !== original) used.dispose(); });
+            });
             original.forEach((o) => group.remove(o));
             group.add(model);
             group.userData.modelState = state;
@@ -134,5 +147,32 @@ window.createQroModels = function (THREE, loadScript) {
         }
         state.mixer.setTime(time);
     }
-    return { attach, queue, poseVehicle, posePerson };
+    // Slot numbers are local to each traffic class, so even the rare silhouettes get a slot.
+    const fleet = {
+        car: [['sedan_a', 4.2, 1.85], ['vocho', 4.08, 1.55], ['suv', 4.58, 1.86], ['taxi', 4.4, 1.73], ['sedan_b', 4.55, 1.85], ['hatch', 3.83, 1.67]],
+        pickup: [['pickup', 5.2, 2], ['estacas', 5.55, 1.92]],
+        bus: [['qrobus', 12, 2.55], ['bus', 10.5, 2.55]],
+        cargo: [['tipper', 8.2, 2.5], ['reefer', 9.0, 2.52], ['cargo', 8.6, 2.5]],
+        trailer: [['flatbed', 17.8, 2.55], ['tanker', 16.6, 2.55], ['trailer', 17, 2.6]],
+    };
+    function vehicleVariant(type, index) {
+        const choices = fleet[type];
+        return choices && choices[index % choices.length];
+    }
+    function placeStand(group, name, x, y, z, angle) {
+        source(name).then((gltf) => {
+            if (!group.parent) return;
+            const stand = gltf.scene.clone(true);
+            stand.name = name;
+            stand.position.set(x, y, z);
+            stand.rotation.y = angle;
+            stand.traverse((node) => {
+                if (!node.isMesh) return;
+                node.userData.sharedStreetAsset = true;
+                node.castShadow = node.receiveShadow = true;
+            });
+            group.add(stand);
+        }).catch((error) => console.warn('UBR could not load ' + name, error.message));
+    }
+    return { attach, queue, poseVehicle, posePerson, vehicleVariant, placeStand };
 };

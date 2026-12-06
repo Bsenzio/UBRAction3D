@@ -6,6 +6,8 @@ traffic rules, the pedestrians and the battery of your GWM ORA 03.
 
 **Play:** https://bsenzio.github.io/UBRAction3D/
 
+[Explore the vehicles, people and taco stands in the 3D catalog](catalogo.html)
+
 This is the full-3D build of the game that also runs as an ASCII / Doom-style background on the
 [portfolio](https://bsenzio-savinob.com/blog.html). Both share the same engine (`js/game.js`).
 
@@ -22,6 +24,6 @@ Touch: on-screen buttons. The interface follows your browser language (EN / ES /
 - Ground colour contains modified Copernicus Sentinel data 2024. Two Sentinel-2 L2A scenes from March 4 cover Querétaro at 10 m per pixel. The small texture is resampled to 40 m. The road layer combines the local satellite brightness with asphalt grain and mapped lanes.
 - Pavement detail uses the 4 m [Asphalt 04](https://polyhaven.com/a/asphalt_04) photograph by Sergej Majboroda, processed by Jenelle van Heerden (CC0).
 - Building heights: derived by UBR Action from INEGI's 5 m digital surface and terrain models. Uncovered or insufficiently sampled footprints retain their Overture height or deterministic estimate.
-- The ORA 03, traffic and three rigged pedestrian bases were created with Meshy. Ten pedestrian appearances share those rigs. Model provenance and production notes are in `assets/models/README.md`.
+- The ORA 03 and 19 traffic models include a QroBus city bus, highway freight and a LaTira QRO S.A. patrol sedan. Twenty pedestrian appearances use five animated Meshy rigs. Two taco stalls can appear beside city streets. Model provenance is in `assets/models/README.md`.
 - Character art: AI-generated, owned by the author.
 - Music: streamed from the portfolio site.

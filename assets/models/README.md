@@ -6,7 +6,7 @@ The standalone build ships the GLBs in this directory. The portfolio archive exc
 
 The player drives a five-door ORA 03 in Snow White with a Midnight Black roof, black mirrors and silver wheels with red inserts. The owner supplied a front three-quarter photograph. The period Mexican brochure lists this colour combination under Luxury. The exact equipment of the photographed car is unverified. The game model is scaled to 4.235 m long and 1.603 m tall, with a 1.825 m body width excluding mirrors and a nominal 2.65 m wheelbase. The procedural player car uses the same colours while the GLB loads and in the lightweight modes. [GWM México brochure, dimensions and colours](https://www.gwm-mx.com/content/dam/gwm/pages/language-masters/es/owner/support/warranty-guide/oratecnica.pdf)
 
-Meshy generated the geometry and texture from the owner's photograph. The front and rear axles were separated for steering and rotation. The rear quarters, light bar at the base of the rear window, bumper reflectors and spaced ORA lettering were adapted to the original hatch. The rear was reconstructed using launch photography for visual reference. None of the press images are embedded in the GLB. [Mexican launch photography](https://www.eleconomista.com.mx/autos/GWM-lanza-su-primer-electrico-en-Mexico-20231001-0014.html)
+Meshy generated the geometry and texture from the owner's photograph. The front and rear axles were separated for steering and rotation. The rear quarters, light bar at the base of the rear window, bumper reflectors and hatch were adapted to the original hatch. The first rear reconstruction used launch photography. The current rear follows the owner’s second reference. It includes the tinted rear glass with heater lines, split spoiler lights, spaced GWM letters, the ORA 03 GT badge, a shaped charcoal valance, four red fins, and the project’s UBR Action logo on the rear plate. The black roof and the original front lamp mesh come from the first reference. None of the press images are embedded in the GLB. [Mexican launch photography](https://www.eleconomista.com.mx/autos/GWM-lanza-su-primer-electrico-en-Mexico-20231001-0014.html)
 
 | Asset | Meshy task | Task ID | Credits |
 | --- | --- | --- | ---: |
@@ -18,11 +18,11 @@ The current task used the supplied image with this texture prompt:
 
 > One factory 2024 GWM ORA 03 Good Cat in Snow White with glossy Midnight Black roof, dark window frames, black mirrors, white door handles. Left and right symmetrical. Red inset accents in silver five-element wheels. Large oval projector headlights with white LED rings and black surrounds. White rounded smooth hatch with rear light bar at lower edge of dark rear window, discrete red bumper reflectors, clean plain white doors. Stock street car exactly as pictured, no roof sign or taxi decals, no turquoise, no ground or background.
 
-The delivered GLB contains 23,623 triangles, embedded 2K PBR maps, separate headlamp, taillamp and reversing-lamp materials, and named wheel pivots `wheel_FL`, `wheel_FR`, `wheel_RL` and `wheel_RR`. Model credits across both iterations total 30. Generated through the owner's Meshy account. Meshy's paid-plan ownership terms govern generated assets. GWM and ORA identify the vehicle represented. [Meshy asset ownership](https://help.meshy.ai/en/articles/10137554-what-is-the-ownership-of-the-generated-models)
+The delivered GLB contains 24,963 triangles, embedded 2K PBR maps, separate headlamp, taillamp and reversing-lamp materials, and named wheel pivots `wheel_FL`, `wheel_FR`, `wheel_RL` and `wheel_RR`. Model credits across both iterations total 30. Generated through the owner's Meshy account. Meshy's paid-plan ownership terms govern generated assets. GWM and ORA identify the vehicle represented. [Meshy asset ownership](https://help.meshy.ai/en/articles/10137554-what-is-the-ownership-of-the-generated-models)
 
 ## Traffic and pedestrians
 
-Nine vehicles and three pedestrian bases were created with Meshy T2.5 geometry and Meshy 7 PBR texturing. Vehicle geometry and texture cost 15 credits per model. Each pedestrian also used a rig check, a biped rig with a walk cycle, and an idle animation, for 24 credits per base. This batch used 207 credits. The game shares three rigs across eight civilian and two police appearances, using seven additional local clothing textures and changes in height and build.
+Nine vehicles and three pedestrian bases were created with Meshy T2.5 geometry and Meshy 7 PBR texturing. Vehicle geometry and texture cost 15 credits per model. Each pedestrian also used a rig check, a biped rig with a walk cycle, and an idle animation, for 24 credits per base. This batch used 207 credits. The first batch shared three rigs across eight civilian and two police appearances, using seven additional local clothing textures and changes in height and build.
 
 The geometry prompt for each model starts with the description in the table. Vehicles use straight wheels, symmetric axles, grounded proportions and an isolated body. People use a full-body T-pose with separated legs, neutral lighting and no props. The texture prompt repeats the description and requests realistic materials, natural lighting and subtle wear.
 
@@ -46,3 +46,33 @@ The geometry prompt for each model starts with the description in the table. Veh
 | `ped_woman` | `01a24af3-b89b-71c7-9c3a-6003b75c3163` | `01a24af3-eae7-7658-befd-d3cb6164c2d1` | `01a24af4-9201-7094-a4ba-82dba49a02d6` |
 | `ped_man` | `01a24af3-8c02-77ba-af39-c997c54a2ad6` | `01a24af3-a83e-74f6-96a6-7b18020ba4e3` | `01a24af4-59aa-74f4-8cb2-d8690aeeeb44` |
 | `ped_officer` | `01a24af3-a61a-7669-91ec-2b9ba52616c2` | `01a24af3-d8b5-706c-a2b1-3586a97ecd8c` | `01a24af4-9c9f-75ab-b213-ef91b3f98e74` |
+
+## Expanded Querétaro catalog
+
+This batch added ten traffic vehicles and ten pedestrian appearances. Meshy generated ten T2.5 vehicle meshes and two biped bases with Meshy 7 PBR textures. The ten vehicles used 150 credits. The two rigged and animated bodies used 48 credits. Total for this batch was 198 credits. The two street stalls, patrol lettering, QroBus side graphics, ORA rear fittings, plate and eight clothing variants were authored locally.
+
+The QroBus is an artistic representation of a 12 m rigid bus. The livery references the AMEQ route guide. The flatbed, tanker, refrigerated box, dump body and stake bed distinguish the freight vehicles. Tractor-trailers spawn and take turns on truck corridors. Taco stands represent plausible curbside vendors. Their positions are generated from road clearances, building footprints and other street furniture. [AMEQ guide](https://www.iqt.gob.mx/wp-content/uploads/2024/01/RUTERO-GUIA-QROBUS.pdf)
+
+The food stalls include a striped canopy, counter, stools, salsa bowls, warming tortillas and individual signs. Al pastor includes a vertical spit and pineapple. Guisado includes three clay cooking pots. The fictional lettering on both sides of the patrol sedan reads **LaTira QRO S.A.** The rear plate uses the portfolio’s transparent UBR Action wordmark, embedded in the ORA GLB.
+
+The catalog in the standalone game lets players inspect all 42 entries from any angle. The ten new appearances are a taco cook, baker, barista, mechanic, gardener, courier, nurse, teacher, construction worker and university student. They use the named base rigs plus individual wardrobe textures and body proportions.
+
+| Asset | Prompt description | Geometry task | Texture task |
+| --- | --- | --- | --- |
+| `ped_cook` | Middle-aged Mexican male taquero in Queretaro with a stocky build, short black moustache, white paper cook cap, short sleeve off-white uniform shirt, burgundy apron ending above knees, dark pants and black shoes, standing empty handed. | `01a24b08-f549-73d4-a33e-7f7ef916ab5a` | `01a24b09-c121-768b-8714-47bdf0e5f350` |
+| `ped_worker` | Mexican adult woman in Queretaro, strong build, brown skin and black braided hair, green short-sleeved work polo shirt, worn blue straight denim jeans, closed work boots. Full body and separate limbs. | `01a24b08-f45f-76c6-b308-716ccebd1ca0` | `01a24b09-a889-773c-ac3f-4a100fc9a0a4` |
+| `veh_hatch` | Small Mexican city hatchback like a 2019 Nissan March, bright turquoise five-door round silhouette, stubby hood, short overhangs, intact stock glass and silver wheels. | `01a24b08-f5fb-73c0-ba96-efaee3e7b8bb` | `01a24b09-79cc-7199-9904-fb7d59e10dc4` |
+| `veh_vocho` | Classic Mexican Volkswagen Beetle sedan Vocho, cream color, unmistakable arched roof and separate curved fenders, circular headlamps, narrow chrome bumpers and wheels. | `01a24b0a-46ff-7071-9755-5884ea22272d` | `01a24b0a-b4e9-7542-a836-3da980e13ee2` |
+| `veh_suv` | Late-model burgundy Mexican compact crossover SUV, raised ride height, roof rails, angular lights, five doors, road tires. | `01a24b0b-8edb-77d0-87b9-84b3a3ddd146` | `01a24b0c-1519-71bb-aab7-db534146b7a5` |
+| `veh_estacas` | Mexican Nissan NP300 single-cab light cargo truck with a red cab and a tall open wooden slatted stake bed, rear dual tires and white steel rims. | `01a24b0b-cd7c-776f-bac4-953c59022b90` | `01a24b0c-810f-7195-b594-d3f046ba1786` |
+| `veh_taxi` | Mexican Queretaro conventional yellow city taxi sedan with four doors, small plain black and white roof taxi sign, black grille, black steel wheels. Fully yellow body. | `01a24b0b-d2ff-769d-b8ec-5f3e885d4928` | `01a24b0c-8a3a-7029-8043-00b7150491e6` |
+| `veh_qrobus` | Modern Queretaro city transit bus like a Mercedes Benz low-floor 12 metre two axle Qrobus. Blue roof, black glazed window band, cream lower sides with sweeping turquoise green pink and blue ribbons. City transit doors, single rigid bus, unlettered flanks, front electronic destination display. | `01a24b0c-de30-73ce-83cf-e2379ca521b6` | `01a24b0e-03eb-77ea-b1a8-922d86314aa6` |
+| `veh_tanker` | Mexican highway tanker semi truck, coupled red conventional long-nose tractor and polished cylindrical silver tank trailer, top rail, side ladder, five axles, red and white reflective strips. | `01a24b0d-7b98-70be-9810-a58191a10d65` | `01a24b0e-64ec-7791-a0e5-3c034b2cbf7f` |
+| `veh_flatbed` | Mexican long haul conventional blue tractor and coupled low flatbed semi-trailer loaded with secured steel pipes, open stakes, visible tie-down straps, five axles. | `01a24b0d-8c33-7799-873e-76bbbb364d59` | `01a24b0e-5860-714e-831a-1ad6d5ecb4de` |
+| `veh_tipper` | Mexican three-axle rigid construction dump truck, orange conventional cab, black and ochre steel tipper box with prominent diagonal side ribs, tandem rear axle, box lowered. | `01a24b0f-18e1-755b-829f-3b2cdcae5990` | `01a24b0f-87c4-7569-9e89-be76efba5ba6` |
+| `veh_reefer` | Mexican white refrigerated freight truck, cab-over front, rigid two-axle chassis, tall ivory insulated box, prominent refrigeration unit above cab, red reflective strips. | `01a24b0f-5cc7-7488-ab81-c99198df1b9f` | `01a24b0f-b197-745f-8a94-d9325da0fc1b` |
+
+| Character | Rig check | Rig and walk | Idle animation |
+| --- | --- | --- | --- |
+| `ped_worker` | `01a24b0a-8fbb-7464-ac6f-6210233a181f` | `01a24b0a-a9c5-7119-8699-5dd0a359866e` | `01a24b0b-4a03-70e0-84b7-244f73047241` |
+| `ped_cook` | `01a24b0a-8d87-757f-8786-fb22575af771` | `01a24b0a-a7d0-750d-a441-690656b3a88b` | `01a24b0b-3664-723d-a9d7-b58720390ad3` |
