@@ -1293,7 +1293,8 @@
                                 bd = d;
                             }
                             if (ebr[k] > 0) {
-                                if (rc < brC) {
+                                // Parallel decks can overlap in plan. Follow the nearest centreline on the deck.
+                                if (brE < 0 || (rc <= 0 && brC <= 0 ? d < brD : rc < brC)) {
                                     brC = rc;
                                     brE = k;
                                     brS = j;
@@ -1313,11 +1314,11 @@
                     }
                 }
             }
-            if (brE >= 0 && brC <= 0 && nbE >= 0 && nbC <= 0) {
-                // an overpass: a deck and a road under it share this spot, so pick the one at the taxi's height
+            if (brE >= 0 && brC <= 0) {
+                // At a crossing, keep the taxi on its current vertical level.
                 const bp = epts[brE];
                 const lf = edgeY(brE, ecum[brE][brS] + Math.hypot(brX - bp[2 * brS], brZ - bp[2 * brS + 1]), brX, brZ) - terrainY(brX, brZ);
-                if (Math.abs(refRel - lf) < Math.abs(refRel)) {
+                if (nbC > 0 || Math.abs(refRel - lf) < Math.abs(refRel)) {
                     roadC = brC;
                     bestE = brE;
                     bestS = brS;
