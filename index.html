@@ -9,10 +9,23 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700;800&family=Orbitron:wght@500;700;800&display=swap">
     <link rel="stylesheet" href="css/game.css">
-    <script>window.UBR_STANDALONE = true;</script>
+    <link rel="icon" href="assets/images/ubr-action-logo.png">
+    <script>
+        window.UBR_STANDALONE = true;
+        window.UBR_MODEL_FILES = ["ora03"];
+        const lang = navigator.language.slice(0, 2).toLowerCase();
+        document.documentElement.lang = ['en', 'es', 'ja'].includes(lang) ? lang : 'en';
+    </script>
+    <script src="js/facades.js" defer></script>
+    <script src="js/models.js" defer></script>
 </head>
 <body>
     <div id="boot">LOADING QUERÉTARO…</div>
+    <script>
+        document.getElementById('boot').textContent = {
+            en: 'Loading Querétaro…', es: 'Cargando Querétaro…', ja: 'ケレタロを読み込み中…'
+        }[document.documentElement.lang];
+    </script>
     <script src="js/game.js" defer></script>
 </body>
 </html>

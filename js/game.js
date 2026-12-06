@@ -11,11 +11,11 @@
     if (!document.body || document.querySelector('canvas.ascii-city')) return;
 
     const net = navigator.connection || {};
-    if (
+    if (!STANDALONE && (
         net.saveData ||
         /(^|-)2g$/.test(net.effectiveType || '') ||
         (navigator.deviceMemory && navigator.deviceMemory <= 2)
-    )
+    ))
         return;
 
     const canvas = document.createElement('canvas');
@@ -55,6 +55,9 @@
     }
 
     function init(THREE) {
+        const models = window.createQroModels?.(THREE, load);
+        const simulationRandom = mulberry32(20261206);
+        const effectsRandom = mulberry32(3103);
         const ctx = canvas.getContext('2d');
         let renderer;
         try {
@@ -67,7 +70,20 @@
             canvas.remove();
             return;
         }
-        renderer.setPixelRatio(STANDALONE ? Math.min(devicePixelRatio || 1, 2) : 1);
+        const maxRatio = Math.min(devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches ? 1.25 : 1.75);
+        renderer.setPixelRatio(maxRatio);
+        let frameSamples = 0, frameSum = 0;
+        function adjustResolution(frameTime) {
+            frameSamples++;
+            frameSum += Math.min(frameTime, 100);
+            if (frameSamples < 90) return;
+            const average = frameSum / frameSamples;
+            const current = renderer.getPixelRatio();
+            const next = average > 22 ? Math.max(0.65, current - 0.15)
+                : average < 17.4 ? Math.min(maxRatio, current + 0.1) : current;
+            if (Math.abs(next - current) > 0.01) renderer.setPixelRatio(next);
+            frameSamples = frameSum = 0;
+        }
         renderer.outputEncoding = THREE.sRGBEncoding;
         const glCanvas = renderer.domElement;
         if (STANDALONE) {
@@ -83,7 +99,7 @@
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
         const isTouch = () => matchMedia('(pointer: coarse)').matches;
         // playable with keyboard (desktop), gamepad, or the on-screen controls (phones and tablets)
-        const canPlay = () => !reduced.matches && (isTouch() ? innerWidth >= 480 : innerWidth >= 700);
+        const canPlay = () => !reduced.matches;
         const FONT =
             'ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace';
         const RAMP = ' .:-=+*#%@';
@@ -112,6 +128,7 @@
         const moonLight = new THREE.DirectionalLight('#bcd0ff', 0.6);
         moonLight.position.set(25, 40, 45);
         scene.add(moonLight);
+        const followSun = window.createQroLighting?.(THREE, renderer, scene, moonLight);
 
         const matCache = new Map();
         function mat(color, o) {
@@ -607,7 +624,7 @@
         const CELL = 64; // spatial index cell for road queries
         const CH = 256; // streamed chunk size
         const Y0 = 1826; // elevation of Jardín Zenea
-        const EXAG = 1.3; // vertical exaggeration of the relief
+        const EXAG = 1; // vertical exaggeration of the relief
         const MAP = { ready: false };
         let NXs;
         let NZs;
@@ -637,10 +654,42 @@
         let OSMB = []; // OSM buildings: { h, pts: Float32Array [x,z,...], cx, cz }
         let bChunk; // chunk -> OSM building indices
         let bHash; // 24 m hash of building centres
-        const bTiles = new Map(); // 2 km building tiles: 'loading' | 'ready'
+        const bTiles = new Map(); // 2 km tiles and the spatial index entries they own
+        const staleChunks = new Set();
+        const pedestrianObstacles = new Map();
+        function indexObstacle(points, group) {
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            for (let i = 0; i < points.length; i += 2) {
+                minX = Math.min(minX, points[i]);
+                maxX = Math.max(maxX, points[i]);
+                minZ = Math.min(minZ, points[i + 1]);
+                maxZ = Math.max(maxZ, points[i + 1]);
+            }
+            for (let x = Math.floor(minX / 24); x <= Math.floor(maxX / 24); x++) {
+                for (let z = Math.floor(minZ / 24); z <= Math.floor(maxZ / 24); z++) {
+                    const key = cellKey(x, z);
+                    let entries = pedestrianObstacles.get(key);
+                    if (!entries) pedestrianObstacles.set(key, (entries = new Set()));
+                    entries.add(points);
+                    group.userData.obstacles.push([key, points]);
+                }
+            }
+        }
+        function insideBuilding(x, z) {
+            const entries = pedestrianObstacles.get(cellKey(Math.floor(x / 24), Math.floor(z / 24)));
+            if (!entries) return false;
+            for (const p of entries) {
+                let inside = false;
+                for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+                    if ((p[i + 1] > z) !== (p[j + 1] > z) &&
+                        x < p[i] + (p[j] - p[i]) * (z - p[i + 1]) / (p[j + 1] - p[i + 1])) inside = !inside;
+                }
+                if (inside) return true;
+            }
+            return false;
+        }
         let bIndex = {};
         let bTileSize = 2048;
-        let bCount = 0;
         let gCost;
         let gFrom;
         let gSeen;
@@ -649,6 +698,16 @@
         const chunkKey = (cx, cz) => (cx + 1024) * 2048 + (cz + 1024);
 
         let roadNames = [];
+        let laneCounts;
+        let maxRoadHalfWidth = Math.max(...ROAD_W) / 2;
+        const edgeWidth = (k) => laneCounts?.[k] ? laneCounts[k] * 3.15 + 0.8 : ROAD_W[ecls[k]];
+        const roadDetails = new Map();
+        function detailAt(x, z) {
+            const key = chunkKey(Math.floor(x / CH), Math.floor(z / CH));
+            let group = roadDetails.get(key);
+            if (!group) roadDetails.set(key, (group = { driveways: [], islands: [] }));
+            return group;
+        }
         let enm = new Int32Array(0);
         function decodeMap(roads, terr) {
             const n = roads.n;
@@ -662,6 +721,26 @@
             const E = roads.e;
             const P = roads.p;
             const ne = E.length / 5;
+            laneCounts = roads.lanes ? new Uint8Array(ne) : null;
+            if (laneCounts) {
+                for (let i = 0; i < roads.lanes.length; i += 2) {
+                    const n = roads.lanes[i + 1];
+                    laneCounts[roads.lanes[i]] = n;
+                    maxRoadHalfWidth = Math.max(maxRoadHalfWidth, (n * 3.15 + 0.8) / 2);
+                }
+            }
+            roadDetails.clear();
+            for (const way of roads.driveways || []) {
+                for (let i = 1; i < way.length; i++) {
+                    const [ax, az] = way[i - 1], [bx, bz] = way[i];
+                    detailAt((ax + bx) / 20, (az + bz) / 20).driveways.push([ax / 10, az / 10, bx / 10, bz / 10]);
+                }
+            }
+            for (const ring of roads.islands || []) {
+                const pts = ring.map(([x, z]) => new THREE.Vector2(x / 10, z / 10));
+                const center = pts.reduce((sum, v) => sum.add(v), new THREE.Vector2()).divideScalar(pts.length);
+                detailAt(center.x, center.y).islands.push(pts);
+            }
             ea = new Int32Array(ne);
             eb = new Int32Array(ne);
             ecls = new Uint8Array(ne);
@@ -937,13 +1016,13 @@
                 };
                 const r = dirOf(minK);
                 const rl = Math.hypot(r[0], r[1]) || 1;
-                const sig = { n, officer: ((n * 2654435761) >>> 0) % 4 === 0, x: NXs[n], z: NZs[n], off: (n * 37) % 44, g: new Map(), dirs: [], hw: ROAD_W[ecls[minK]] / 2 };
+                const sig = { n, officer: ((n * 2654435761) >>> 0) % 4 === 0, x: NXs[n], z: NZs[n], off: (n * 37) % 44, g: new Map(), dirs: [], hw: edgeWidth(minK) / 2 };
                 for (const k of list) {
                     const d = dirOf(k);
                     const l = Math.hypot(d[0], d[1]) || 1;
                     const cos = (d[0] * r[0] + d[1] * r[1]) / (l * rl);
                     sig.g.set(k, Math.abs(cos) >= 0.7071 ? 0 : 1);
-                    sig.dirs.push({ k, dx: d[0] / l, dz: d[1] / l, hw: ROAD_W[ecls[k]] / 2 });
+                    sig.dirs.push({ k, dx: d[0] / l, dz: d[1] / l, hw: edgeWidth(k) / 2 });
                 }
                 sigMap.set(n, sig);
                 const ck = cellKey(Math.floor(sig.x / CELL), Math.floor(sig.z / CELL));
@@ -953,8 +1032,9 @@
             }
         }
         // decode one tile of building footprints: [h*2, nPoints, x0, z0, dx1, dz1, ...] in decimetres
-        function addBuildings(B) {
-            for (let i = 0; i < B.length; ) {
+        function addBuildings(B, tile, styles = []) {
+            let styleIndex = 0;
+            for (let i = 0, record = 0; i < B.length; record++) {
                 const h = B[i] / 2;
                 const np = B[i + 1];
                 let px = B[i + 2];
@@ -978,9 +1058,18 @@
                 const ck = chunkKey(Math.floor(cx / CH), Math.floor(cz / CH));
                 let ba = bChunk.get(ck);
                 if (!ba) bChunk.set(ck, (ba = []));
-                ba.push({ id: bCount++, h, pts, cx, cz });
+                // A tile's network arrival order must never change the painted city.
+                const id = (Math.imul(Math.round(cx * 10), 73856093) ^ Math.imul(Math.round(cz * 10), 19349663)) >>> 0;
+                let style;
+                if (styles[styleIndex] === record) {
+                    style = styles[styleIndex + 1];
+                    styleIndex += 2;
+                }
+                ba.push({ id, h, pts, cx, cz, tile, style });
+                tile.chunks.add(ck);
                 const hk = cellKey(Math.floor(cx / 24), Math.floor(cz / 24));
                 bHash.set(hk, (bHash.get(hk) || 0) + 1);
+                tile.cells.set(hk, (tile.cells.get(hk) || 0) + 1);
             }
         }
         const bTileOfChunk = (cx, cz) => [Math.floor((cx * CH) / bTileSize), Math.floor((cz * CH) / bTileSize)];
@@ -988,28 +1077,48 @@
         function bTileReady(tx, tz) {
             const key = `${tx}_${tz}`;
             const st = bTiles.get(key);
-            if (st === 'ready') return true;
-            if (st === 'loading') return false;
-            if (!bIndex[key]) {
-                bTiles.set(key, 'ready'); // no buildings in this tile
-                return true;
-            }
-            bTiles.set(key, 'loading');
-            fetch(`assets/map/b/${key}.json`)
-                .then((r) => (r.ok ? r.json() : { b: [] }))
-                .catch(() => ({ b: [] }))
+            if (!bIndex[key]) return true;
+            if (st && (st.ready || st.retryAt > performance.now())) return true;
+            if (st && !st.retryAt) return false;
+            const tile = { tx, tz, chunks: new Set(), cells: new Map(), controller: new AbortController() };
+            bTiles.set(key, tile);
+            fetch(`assets/map/b/${key}.json`, { signal: tile.controller.signal })
+                .then((r) => {
+                    if (!r.ok) throw new Error(String(r.status));
+                    return r.json();
+                })
                 .then((j) => {
-                    addBuildings(j.b);
-                    bTiles.set(key, 'ready');
+                    if (bTiles.get(key) !== tile) return;
+                    addBuildings(j.b, tile, j.styles);
+                    tile.ready = true;
                     // chunks built before the tile arrived must be rebuilt with their buildings
                     for (const ck of [...chunks.keys()]) {
                         const kx = Math.floor(ck / 2048) - 1024;
                         const kz = (ck % 2048) - 1024;
                         const [ttx, ttz] = bTileOfChunk(kx, kz);
-                        if (`${ttx}_${ttz}` === key) disposeChunk(ck);
+                        if (`${ttx}_${ttz}` === key) staleChunks.add(ck);
                     }
-                });
+                })
+                .catch(() => { tile.retryAt = performance.now() + 15000; });
             return false;
+        }
+        function evictBuildingTiles(cx, cz) {
+            const [tx, tz] = bTileOfChunk(cx, cz);
+            for (const [key, tile] of bTiles) {
+                if (Math.abs(tile.tx - tx) <= 1 && Math.abs(tile.tz - tz) <= 1) continue;
+                if (!tile.ready) tile.controller.abort();
+                for (const ck of tile.chunks) {
+                    const remaining = bChunk.get(ck).filter((b) => b.tile !== tile);
+                    if (remaining.length) bChunk.set(ck, remaining);
+                    else bChunk.delete(ck);
+                }
+                for (const [hk, count] of tile.cells) {
+                    const remaining = bHash.get(hk) - count;
+                    if (remaining) bHash.set(hk, remaining);
+                    else bHash.delete(hk);
+                }
+                bTiles.delete(key);
+            }
         }
         function elevAt(x, z) {
             const T = TERR;
@@ -1032,15 +1141,24 @@
         // how much edge k is raised at s metres along it (bridge decks and the ramps that reach them)
         function edgeLiftAt(k, s) {
             const t = clamp(s / elen[k], 0, 1);
-            return nodeLift[ea[k]] * (1 - t) + nodeLift[eb[k]] * t;
+            const a = nodeLift[ea[k]], b = nodeLift[eb[k]];
+            if (!ebr[k] && elen[k] > (a + b) * 16) {
+                const ramp = (height, distance) => {
+                    if (!height) return 0;
+                    const u = clamp(1 - distance / (16 * height), 0, 1);
+                    return height * u * u * (3 - 2 * u);
+                };
+                return ramp(a, s) + ramp(b, elen[k] - s);
+            }
+            return a * (1 - t) + b * t;
         }
         // height of the road surface of edge k at s metres along it (ground position x, z)
         function edgeY(k, s, x, z) {
             const t = clamp(s / elen[k], 0, 1);
-            const base = ebr[k] > 0 ? eg0[k] + (eg1[k] - eg0[k]) * t : terrainY(x, z);
+            const ground = terrainY(x, z);
+            const base = ebr[k] > 0 ? Math.max(ground, eg0[k] + (eg1[k] - eg0[k]) * t) : ground;
             return base + edgeLiftAt(k, s);
         }
-        const deckY = (k, s) => edgeY(k, s, 0, 0); // only for bridge edges
         // height of the driving surface at (x, z): the deck / ramp when the taxi is on one, the ground otherwise
         function surfaceY(x, z) {
             const q = roadQuery(x, z);
@@ -1052,11 +1170,11 @@
         }
         // is (x, z) on the asphalt of any street (side streets included) or within m metres of it?
         function onAsphalt(x, z, m = 0.5) {
-            // a lean version of roadQuery: only the 1-4 index cells within 9 m (the widest street has a 7 m half width)
-            const c0x = Math.floor((x - 9) / CELL);
-            const c1x = Math.floor((x + 9) / CELL);
-            const c0z = Math.floor((z - 9) / CELL);
-            const c1z = Math.floor((z + 9) / CELL);
+            const radius = maxRoadHalfWidth + m;
+            const c0x = Math.floor((x - radius) / CELL);
+            const c1x = Math.floor((x + radius) / CELL);
+            const c0z = Math.floor((z - radius) / CELL);
+            const c1z = Math.floor((z + radius) / CELL);
             for (let cx = c0x; cx <= c1x; cx++) {
                 for (let cz = c0z; cz <= c1z; cz++) {
                     const arr = cellMap.get(cellKey(cx, cz));
@@ -1073,7 +1191,7 @@
                         const l2 = dx * dx + dz * dz || 1e-9;
                         let t = ((x - sx) * dx + (z - sz) * dz) / l2;
                         t = t < 0 ? 0 : t > 1 ? 1 : t;
-                        if (Math.hypot(x - (sx + dx * t), z - (sz + dz * t)) - ROAD_W[ecls[k]] / 2 < m) return true;
+                        if (Math.hypot(x - (sx + dx * t), z - (sz + dz * t)) - edgeWidth(k) / 2 < m) return true;
                     }
                 }
             }
@@ -1109,8 +1227,8 @@
                         t = t < 0 ? 0 : t > 1 ? 1 : t;
                         const qx = x0 + dx * t;
                         const qz = z0 + dz * t;
-                        if (Math.hypot(x - qx, z - qz) - ROAD_W[ecls[k]] / 2 > 1.5) continue;
-                        if (deckY(k, ecum[k][j] + t * Math.sqrt(l2)) > car.y + 2.5) return true;
+                        if (Math.hypot(x - qx, z - qz) - edgeWidth(k) / 2 > 1.5) continue;
+                        if (edgeY(k, ecum[k][j] + t * Math.sqrt(l2), qx, qz) > car.y + 2.5) return true;
                     }
                 }
             }
@@ -1163,7 +1281,7 @@
                             const qz = z0 + dz * t;
                             const d = Math.hypot(x - qx, z - qz);
                             const cls = ecls[k];
-                            const rc = d - ROAD_W[cls] / 2;
+                            const rc = d - edgeWidth(k) / 2;
                             const wc = rc - WALK_W[cls];
                             if (wc < walkC) walkC = wc;
                             if (rc < roadC) {
@@ -1198,7 +1316,7 @@
             if (brE >= 0 && brC <= 0 && nbE >= 0 && nbC <= 0) {
                 // an overpass: a deck and a road under it share this spot, so pick the one at the taxi's height
                 const bp = epts[brE];
-                const lf = deckY(brE, ecum[brE][brS] + Math.hypot(brX - bp[2 * brS], brZ - bp[2 * brS + 1])) - terrainY(brX, brZ);
+                const lf = edgeY(brE, ecum[brE][brS] + Math.hypot(brX - bp[2 * brS], brZ - bp[2 * brS + 1]), brX, brZ) - terrainY(brX, brZ);
                 if (Math.abs(refRel - lf) < Math.abs(refRel)) {
                     roadC = brC;
                     bestE = brE;
@@ -1229,7 +1347,7 @@
                 RQ.tx = dx / l;
                 RQ.tz = dz / l;
                 RQ.cls = ecls[bestE];
-                RQ.hw = ROAD_W[RQ.cls] / 2;
+                RQ.hw = edgeWidth(bestE) / 2;
             }
             return RQ;
         }
@@ -1469,7 +1587,7 @@
                     n2x = -n2x;
                     n2z = -n2z;
                 }
-                const hw2 = ROAD_W[ecls[s2.k]] / 2;
+                const hw2 = edgeWidth(s2.k) / 2;
                 sp.parkX = s2.px + n2x * Math.min(hw2 * 0.55, 2.6);
                 sp.parkZ = s2.pz + n2z * Math.min(hw2 * 0.55, 2.6);
                 sp.doorX = s2.px + n2x * (hw2 + WALK_W[ecls[s2.k]] * 0.7);
@@ -1533,7 +1651,9 @@
             roughness: 0.9,
         });
         facadeFronts.push(bldWallMat);
+        const facadeAtlas = window.createQroFacades?.(THREE, bldWallMat);
         const bldRoofMat = mat('#262c3c');
+        if (facadeAtlas) bldRoofMat.map = facadeAtlas.roof;
         // speed limits by OSM road class (km/h)
         const LIMIT = [100, 80, 60, 50, 50, 40, 40, 30];
         const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6).translate(0, 1.2, 0);
@@ -1670,6 +1790,7 @@
         function buildChunk(cx, cz) {
             const key = chunkKey(cx, cz);
             const grp = new THREE.Group();
+            grp.userData.obstacles = [];
             const rng = mulberry32((cx * 73856093) ^ (cz * 19349663) ^ 0x9e3779b9);
             const x0 = cx * CH;
             const z0 = cz * CH;
@@ -1678,32 +1799,40 @@
                 const S = 8;
                 const n = CH / S;
                 const a = accNew();
-                const vy = (x, z) => terrainY(x, z);
-                for (let i = 0; i < n; i++) {
-                    for (let j = 0; j < n; j++) {
-                        const xa = x0 + i * S;
-                        const za = z0 + j * S;
-                        const q = [
-                            [xa, vy(xa, za), za],
-                            [xa + S, vy(xa + S, za), za],
-                            [xa + S, vy(xa + S, za + S), za + S],
-                            [xa, vy(xa, za + S), za + S],
-                        ];
-                        for (const v of [q[0], q[2], q[1], q[0], q[3], q[2]]) {
-                            a.p.push(v[0], v[1], v[2]);
-                            const e = 1.5;
-                            const nx = vy(v[0] - e, v[2]) - vy(v[0] + e, v[2]);
-                            const nz = vy(v[0], v[2] - e) - vy(v[0], v[2] + e);
-                            const l = Math.hypot(nx, 2 * e, nz);
-                            a.n.push(nx / l, (2 * e) / l, nz / l);
-                        }
+                const indices = [];
+                for (let i = 0; i <= n; i++) {
+                    for (let j = 0; j <= n; j++) {
+                        const x = x0 + i * S, z = z0 + j * S;
+                        a.p.push(x, terrainY(x, z), z);
+                        const nx = terrainY(x - 1.5, z) - terrainY(x + 1.5, z);
+                        const nz = terrainY(x, z - 1.5) - terrainY(x, z + 1.5);
+                        const length = Math.hypot(nx, 3, nz);
+                        a.n.push(nx / length, 3 / length, nz / length);
+                        if (i === n || j === n) continue;
+                        const v = i * (n + 1) + j;
+                        indices.push(v, v + n + 2, v + n + 1, v, v + 1, v + n + 2);
                     }
                 }
-                grp.add(new THREE.Mesh(accGeo(a, false), groundMat));
+                const ground = accGeo(a, false);
+                ground.setIndex(indices);
+                grp.add(new THREE.Mesh(ground, groundMat));
             }
             // ---- roads, sidewalks, lane dashes, lamps and trees
             const roads = accNew();
             const walks = accNew();
+            const details = roadDetails.get(key);
+            if (details) {
+                for (const [ax, az, bx, bz] of details.driveways) band(walks, ax, az, bx, bz, -1.45, 1.45, 0.08);
+                for (const ring of details.islands) {
+                    for (const face of THREE.ShapeUtils.triangulateShape(ring, [])) {
+                        for (const i of face.reverse()) {
+                            const v = ring[i];
+                            walks.p.push(v.x, terrainY(v.x, v.y) + 0.28, v.y);
+                            walks.n.push(0, 1, 0);
+                        }
+                    }
+                }
+            }
             const dashes = accNew();
             const edges = accNew();
             const deckRoad = accNew();
@@ -1713,6 +1842,7 @@
             const signs = [];
             const trees = [];
             const walls = accNew();
+            const wallStyles = facadeAtlas ? [] : null;
             const caps = accNew();
             const segs = segChunk.get(key) || [];
             const infill = [];
@@ -1737,7 +1867,7 @@
                 const L = Math.hypot(bx - ax, bz - az);
                 if (L < 0.2) continue;
                 const cls = ecls[k];
-                const hw = ROAD_W[cls] / 2;
+                const hw = edgeWidth(k) / 2;
                 const sw = WALK_W[cls];
                 const pieces = Math.max(1, Math.ceil(L / 10));
                 const lifted = liftedEdge[k] === 1;
@@ -1822,7 +1952,7 @@
                         }
                         // a pier every 20 m, flush with the wall, only where no street passes underneath
                         const sp = Math.ceil(s0 / SPAN) * SPAN;
-                        if (sp < s1 || (q === pieces - 1 && Math.abs(sp - s1) < 1e-6 && false)) {
+                        if (sp < s1) {
                             const f = (sp - s0) / (s1 - s0);
                             const cxp = px0 + (px1 - px0) * f;
                             const czp = pz0 + (pz1 - pz0) * f;
@@ -1874,22 +2004,17 @@
                             }
                         }
                     }
-                    if (!onDeck && cls <= 4 && q % 2 === 0) {
+                    if (!onDeck && (laneCounts?.[k] || cls <= 4) && q % 2 === 0) {
                         const m0 = 0.25;
                         const m1 = 0.75;
-                        band(
-                            dashes,
-                            px0 + (px1 - px0) * m0,
-                            pz0 + (pz1 - pz0) * m0,
-                            px0 + (px1 - px0) * m1,
-                            pz0 + (pz1 - pz0) * m1,
-                            -0.1,
-                            0.1,
-                            yRoad + 0.03,
-                            k,
-                            s0 + (s1 - s0) * m0,
-                            s0 + (s1 - s0) * m1,
-                        );
+                        const lanes = laneCounts?.[k] || 2;
+                        for (let lane = 1; lane < lanes; lane++) {
+                            const offset = -hw + 2 * hw * lane / lanes;
+                            band(dashes, px0 + (px1 - px0) * m0, pz0 + (pz1 - pz0) * m0,
+                                px0 + (px1 - px0) * m1, pz0 + (pz1 - pz0) * m1,
+                                offset - 0.08, offset + 0.08, yRoad + 0.03, k,
+                                s0 + (s1 - s0) * m0, s0 + (s1 - s0) * m1);
+                        }
                     }
                 }
                 const tx = (bx - ax) / L;
@@ -1925,7 +2050,7 @@
                     }
                 }
                 // procedural houses fill the gaps between mapped buildings along neighbourhood streets
-                if (cls >= 3 && cls <= 7) {
+                if (!facadeAtlas && cls >= 3 && cls <= 7) {
                     const spacing = cls >= 5 ? 12 : 20;
                     for (let s = 3 + rng() * 6; s < L - 2; s += spacing * (0.85 + rng() * 0.4)) {
                         for (const side of [-1, 1]) {
@@ -1977,7 +2102,6 @@
             }
             // ---- OSM buildings (extruded footprints)
             const bl = bChunk.get(key) || [];
-            const tmpGeos = [];
             for (const b of bl) {
                 const bi = b.id;
                 if (inKeepOut(b.cx, b.cz)) continue;
@@ -1999,6 +2123,7 @@
                     for (let st = 1; st < steps && !onStreet; st++) onStreet = onAsphalt(qx + ((nx2 - qx) * st) / steps, qz + ((nz2 - qz) * st) / steps, 0.2);
                 }
                 if (onStreet) continue;
+                indexObstacle(pts, grp);
                 let minY = 1e9;
                 let maxY = -1e9;
                 for (let q = 0; q < np; q++) {
@@ -2006,7 +2131,6 @@
                     minY = Math.min(minY, y);
                     maxY = Math.max(maxY, y);
                 }
-                const hTot = b.h + (maxY - minY) + 0.5;
                 const baseY = minY - 0.3;
                 const col = WALL_COLORS[mod(bi * 7 + Math.floor(b.cx * 0.13), WALL_COLORS.length)];
                 // convex footprints (nearly all of them) are built directly, much cheaper than a general extrusion
@@ -2016,6 +2140,7 @@
                     area2 += pts[2 * q] * pts[2 * q2 + 1] - pts[2 * q2] * pts[2 * q + 1];
                 }
                 const sg = area2 > 0 ? 1 : -1;
+                const wallStart = walls.p.length / 3;
                 let convex = np >= 3 && Math.abs(area2) > 1e-6;
                 for (let q = 0; q < np && convex; q++) {
                     const q1 = (q + 1) % np;
@@ -2023,34 +2148,38 @@
                     const cr = (pts[2 * q1] - pts[2 * q]) * (pts[2 * q2 + 1] - pts[2 * q1 + 1]) - (pts[2 * q1 + 1] - pts[2 * q + 1]) * (pts[2 * q2] - pts[2 * q1]);
                     if (cr * sg < -1e-3) convex = false;
                 }
-                if (convex) {
-                    const top = baseY + hTot;
-                    let uoff = Math.abs(b.cx * 7.3 + b.cz * 3.1) % 24;
-                    const AO0 = 0.66;
-                    for (let q = 0; q < np; q++) {
-                        const q1 = (q + 1) % np;
-                        const ax0 = pts[2 * q];
-                        const az0 = pts[2 * q + 1];
-                        const bx0 = pts[2 * q1];
-                        const bz0 = pts[2 * q1 + 1];
-                        const len = Math.hypot(bx0 - ax0, bz0 - az0) || 1e-6;
-                        const nx = (sg * (bz0 - az0)) / len;
-                        const nz = (-sg * (bx0 - ax0)) / len;
-                        const A0 = [ax0, baseY, az0, uoff, 0, AO0];
-                        const B0 = [bx0, baseY, bz0, uoff + len, 0, AO0];
-                        const A1 = [ax0, top, az0, uoff, hTot, 1];
-                        const B1 = [bx0, top, bz0, uoff + len, hTot, 1];
-                        uoff += len;
-                        const tris = sg > 0 ? [[A0, B1, B0], [A0, A1, B1]] : [[A0, B0, B1], [A0, B1, A1]];
-                        for (const tr3 of tris) {
-                            for (const v of tr3) {
-                                walls.p.push(v[0], v[1], v[2]);
-                                walls.n.push(nx, 0, nz);
-                                walls.u.push(v[3], v[4]);
-                                walls.c.push(col[0] * v[5], col[1] * v[5], col[2] * v[5]);
-                            }
+                const pitched = facadeAtlas && convex && np === 4 && b.h < 10 && Math.abs(area2) < 640 &&
+                    !(b.style > 0) && b.id % 5 === 0;
+                const roofRise = pitched ? Math.min(1.6, b.h * 0.22) : 0;
+                const hTot = b.h - roofRise + (maxY - minY) + 0.5;
+                const top = baseY + hTot;
+                let uoff = Math.abs(b.cx * 7.3 + b.cz * 3.1) % 24;
+                const AO0 = 0.66;
+                for (let q = 0; q < np; q++) {
+                    const q1 = (q + 1) % np;
+                    const ax0 = pts[2 * q];
+                    const az0 = pts[2 * q + 1];
+                    const bx0 = pts[2 * q1];
+                    const bz0 = pts[2 * q1 + 1];
+                    const len = Math.hypot(bx0 - ax0, bz0 - az0) || 1e-6;
+                    const nx = (sg * (bz0 - az0)) / len;
+                    const nz = (-sg * (bx0 - ax0)) / len;
+                    const A0 = [ax0, baseY, az0, uoff, 0, AO0];
+                    const B0 = [bx0, baseY, bz0, uoff + len, 0, AO0];
+                    const A1 = [ax0, top, az0, uoff, hTot, 1];
+                    const B1 = [bx0, top, bz0, uoff + len, hTot, 1];
+                    uoff += len;
+                    const tris = sg > 0 ? [[A0, B1, B0], [A0, A1, B1]] : [[A0, B0, B1], [A0, B1, A1]];
+                    for (const tr3 of tris) {
+                        for (const v of tr3) {
+                            walls.p.push(v[0], v[1], v[2]);
+                            walls.n.push(nx, 0, nz);
+                            walls.u.push(v[3], v[4]);
+                            walls.c.push(col[0] * v[5], col[1] * v[5], col[2] * v[5]);
                         }
                     }
+                }
+                if (convex) {
                     for (let q = 1; q < np - 1; q++) {
                         const order = sg < 0 ? [0, q, q + 1] : [0, q + 1, q];
                         for (const vi of order) {
@@ -2059,42 +2188,51 @@
                         }
                     }
                 } else {
-                    const shape = new THREE.Shape();
-                    for (let q = 0; q < np; q++) {
-                        if (q === 0) shape.moveTo(pts[0], -pts[1]);
-                        else shape.lineTo(pts[2 * q], -pts[2 * q + 1]);
-                    }
-                    const geo = new THREE.ExtrudeGeometry(shape, { depth: hTot, bevelEnabled: false });
-                    geo.rotateX(-Math.PI / 2);
-                    geo.translate(0, baseY, 0);
-                    for (const grp0 of geo.groups) {
-                        const target = grp0.materialIndex === 0 ? caps : walls;
-                        const pos = geo.attributes.position.array;
-                        const nor = geo.attributes.normal.array;
-                        const uv = geo.attributes.uv.array;
-                        for (let v = grp0.start; v < grp0.start + grp0.count; v++) {
-                            target.p.push(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]);
-                            target.n.push(nor[3 * v], nor[3 * v + 1], nor[3 * v + 2]);
-                            if (grp0.materialIndex !== 0) {
-                                target.u.push(uv[2 * v], uv[2 * v + 1]);
-                                // soft ambient-occlusion look: walls get darker towards the ground and lighter at the top
-                                const ao = 0.66 + 0.34 * clamp((pos[3 * v + 1] - baseY) / hTot, 0, 1);
-                                target.c.push(col[0] * ao, col[1] * ao, col[2] * ao);
-                            }
+                    // A concave roof needs triangulation; its walls use the same metre-based UVs as a convex block.
+                    const contour = Array.from({ length: np }, (_, i) => new THREE.Vector2(pts[2 * i], -pts[2 * i + 1]));
+                    for (const triangle of THREE.ShapeUtils.triangulateShape(contour, [])) {
+                        for (const vi of triangle) {
+                            caps.p.push(pts[2 * vi], top, pts[2 * vi + 1]);
+                            caps.n.push(0, 1, 0);
                         }
                     }
-                    geo.dispose();
                 }
                 // small houses get a hip roof, bigger flat roofs get rooftop equipment (like the buildings in 3D city maps)
-                let area = 0;
-                for (let q = 0; q < np; q++) {
-                    const q2 = (q + 1) % np;
-                    area += pts[2 * q] * pts[2 * q2 + 1] - pts[2 * q2] * pts[2 * q + 1];
+                const area = Math.abs(area2) / 2;
+                if (wallStyles) {
+                    const style = b.style ?? (b.h > 19 ? 2 : area > 1200 ? 3 : Math.hypot(b.cx, b.cz) < 1600 && bi % 3 !== 0 ? 1 : 0);
+                    while (wallStyles.length < wallStart) wallStyles.push(0);
+                    while (wallStyles.length < walls.p.length / 3) wallStyles.push(style);
                 }
-                area = Math.abs(area) / 2;
                 const topY = baseY + hTot;
-                if (np <= 10 && area < 320 && b.h < 10) {
-                    const apex = [b.cx, topY + 1.4 + Math.min(2.2, Math.sqrt(area) * 0.12), b.cz];
+                if (pitched && bi % 2 === 0) {
+                    // Ridge follows the long side of the footprint. The roof peak stays at the mapped height.
+                    let start = 0, longest = 0;
+                    for (let i = 0; i < 4; i++) {
+                        const j = (i + 1) % 4;
+                        const length = Math.hypot(pts[2 * i] - pts[2 * j], pts[2 * i + 1] - pts[2 * j + 1]);
+                        if (length > longest) { start = i; longest = length; }
+                    }
+                    const vertices = Array.from({ length: 4 }, (_, i) => {
+                        const j = (i + start) % 4;
+                        return new THREE.Vector3(pts[2 * j], topY, pts[2 * j + 1]);
+                    });
+                    for (const [a, b] of [[0, 3], [1, 2]]) {
+                        const peak = vertices[a].clone().lerp(vertices[b], 0.5);
+                        peak.y += roofRise;
+                        vertices.push(peak);
+                    }
+                    for (const face of [[0, 4, 5], [0, 5, 1], [2, 5, 4], [2, 4, 3], [0, 3, 4], [2, 1, 5]]) {
+                        if (sg < 0) face.reverse();
+                        const [a, b, c] = face.map((i) => vertices[i]);
+                        const normal = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
+                        for (const v of [a, b, c]) {
+                            caps.p.push(v.x, v.y, v.z);
+                            caps.n.push(normal.x, normal.y, normal.z);
+                        }
+                    }
+                } else if (pitched || (!facadeAtlas && np <= 10 && area < 320 && b.h < 10)) {
+                    const apex = [b.cx, topY + (roofRise || 1.4 + Math.min(2.2, Math.sqrt(area) * 0.12)), b.cz];
                     for (let q = 0; q < np; q++) {
                         const q2 = (q + 1) % np;
                         const A = [pts[2 * q], topY, pts[2 * q + 1]];
@@ -2125,7 +2263,7 @@
                 const [k, hx, hz, tx, tz, side, cls, r1, r2, r3] = f;
                 const w = cls >= 5 ? 8 + r1 * 6 : 12 + r1 * 8;
                 const d = cls >= 5 ? 7 + r2 * 3 : 10 + r2 * 5;
-                const hw = ROAD_W[cls] / 2;
+                const hw = edgeWidth(k) / 2;
                 const sw = WALK_W[cls];
                 const set = hw + sw + 1.6 + d / 2;
                 const cxh = hx - tz * side * set;
@@ -2167,7 +2305,12 @@
                 disc.rotation.y = ry;
                 grp.add(pole, disc);
             }
-            add2(accGeo(walls, true), bldWallMat);
+            const wallGeometry = accGeo(walls, true);
+            if (wallGeometry && wallStyles) {
+                while (wallStyles.length < walls.p.length / 3) wallStyles.push(0);
+                wallGeometry.setAttribute('facadeStyle', new THREE.Uint8BufferAttribute(wallStyles, 1));
+            }
+            add2(wallGeometry, bldWallMat);
             add2(accGeo(caps, false), bldRoofMat);
             if (lamps.length) {
                 const m = new THREE.Matrix4();
@@ -2194,12 +2337,25 @@
                 grp.add(tr, cr);
             }
             scene.add(grp);
+            if (followSun) grp.traverse((mesh) => {
+                if (!mesh.isMesh) return;
+                mesh.receiveShadow = true;
+                mesh.castShadow = mesh.material === bldWallMat || mesh.material === bldRoofMat ||
+                    mesh.material === crownMat || mesh.material === crownMat2;
+            });
             chunks.set(key, grp);
         }
         function disposeChunk(key) {
             const g = chunks.get(key);
             if (!g) return;
+            staleChunks.delete(key);
+            for (const [cell, points] of g.userData.obstacles) {
+                const entries = pedestrianObstacles.get(cell);
+                entries.delete(points);
+                if (!entries.size) pedestrianObstacles.delete(cell);
+            }
             g.traverse((o) => {
+                if (o.isInstancedMesh) o.dispose();
                 if (o.isMesh && o.geometry && o.geometry !== poleGeo && o.geometry !== signPoleGeo && o.geometry !== signDiscGeo && o.geometry !== bulbGeo && o.geometry !== trunkGeo && o.geometry !== crownGeo) {
                     o.geometry.dispose();
                 }
@@ -2211,6 +2367,7 @@
         function updateChunks(budget) {
             const cx = Math.floor(car.x / CH);
             const cz = Math.floor(car.z / CH);
+            evictBuildingTiles(cx, cz);
             const need = [];
             for (let dx = -1; dx <= 1; dx++) {
                 for (let dz = -1; dz <= 1; dz++) need.push([cx + dx, cz + dz, Math.abs(dx) + Math.abs(dz)]);
@@ -2221,9 +2378,12 @@
                 for (let dz = -2; dz <= 2; dz++) bTileReady(...bTileOfChunk(cx + dx, cz + dz)); // prefetch the tiles just ahead
             }
             for (const [x, z] of need) {
-                if (!chunks.has(chunkKey(x, z))) {
+                const key = chunkKey(x, z);
+                if (!chunks.has(key) || staleChunks.has(key)) {
                     if (built >= budget) break;
-                    if (!bTileReady(...bTileOfChunk(x, z))) continue; // its buildings are still downloading
+                    // Keep a drivable ground mesh while the footprint tile streams.
+                    // Replace a stale mesh in the same frame as its successor.
+                    if (staleChunks.has(key)) disposeChunk(key);
                     buildChunk(x, z);
                     built++;
                 }
@@ -2327,16 +2487,21 @@
         const carLight = new THREE.PointLight('#ffe2a8', 1.3, 18);
         carLight.position.set(2.8, 1.6, 1.2);
         carGroup.add(carLight);
+        models?.attach(carGroup, 'ora03');
 
         /* ---------- riders and beacons ---------- */
         const RIDER_COLORS = ['#ff9ecb', '#ffb36b', '#c9a6ff', '#9dffb8'];
         const riderBody = new THREE.CylinderGeometry(0.22, 0.26, 1, 8);
         const riderHead = new THREE.SphereGeometry(0.21, 8, 6);
-        function makeRider(color) {
+        const pedestrianModels = ['student', 'office', 'market', 'elder', 'kid', 'vendor', 'driver'];
+        let pedestrianIndex = 0;
+        function makeRider(color, role) {
             const g = new THREE.Group();
+            g.userData.riderColor = color;
             add(g, riderBody, glow(color, 0.5), 0, 0.55, 0);
             add(g, riderHead, glow('#f1d3b8', 0.4), 0, 1.45, 0);
             scene.add(g);
+            models?.attach(g, 'ped_' + (role || pedestrianModels[pedestrianIndex++ % pedestrianModels.length]), null, true);
             return g;
         }
         const beaconGeo = new THREE.CylinderGeometry(0.9, 0.9, 46, 10, 1, true);
@@ -2419,7 +2584,7 @@
         let shiftDone = false;
         let lastDay = -1;
         const NIGHT_SKY = new THREE.Color('#050a14');
-        const DAY_SKY = new THREE.Color('#0c1b2c');
+        const DAY_SKY = new THREE.Color('#739ac2');
         const tint = new THREE.Color();
         const daylight = () => clamp((Math.sin((Math.PI * (tod - 6)) / 12) + 0.12) / 0.5, 0, 1);
         function applyDaylight() {
@@ -2604,6 +2769,8 @@
                 const pal = VEH_COLORS[type];
                 const color = pal[i % pal.length];
                 const g = buildVehicle(type, color);
+                const model = type === 'car' ? (i % 2 ? 'sedan_a' : 'sedan_b') : type;
+                models?.attach(g, 'veh_' + model, color);
                 g.visible = false;
                 scene.add(g);
                 traffic.push({ mesh: g, bar: g.userData.bar || null, type, color, len: VEH[type].len, wid: VEH[type].wid, active: false, k: 0, dir: 0, u: 0, x: 0, z: 0, fx: 1, fz: 0, v: 0, hold: 0, yaw: 0 });
@@ -2639,7 +2806,7 @@
         }
         const OFFICERS = [];
         for (let i = 0; i < 8; i++) {
-            const m = makeRider('#2f5fbf'); // traffic officer in a blue uniform
+            const m = makeRider('#2f5fbf', 'officer'); // traffic officer in a blue uniform
             m.visible = false;
             OFFICERS.push({ mesh: m, sig: null, shown: false, x: 0, z: 0 });
         }
@@ -2757,7 +2924,7 @@
             pointOnEdge(k, c.dir === 0 ? c.u : elen[k] - c.u);
             const tx = c.dir === 0 ? tp.tx : -tp.tx;
             const tz = c.dir === 0 ? tp.tz : -tp.tz;
-            const lane = clamp(ROAD_W[ecls[k]] * 0.25, 1.3, 3);
+            const lane = clamp(edgeWidth(k) * 0.25, 1.3, 3);
             c.x = tp.x - tz * lane;
             c.z = tp.z + tx * lane;
             c.fx = tx;
@@ -2771,21 +2938,21 @@
                 if (k === fromEdge || ecls[k] > 6 || eflag[k] & 2) continue;
                 opts.push(arc);
             }
-            return opts.length ? opts[Math.floor(Math.random() * opts.length)] : -1;
+            return opts.length ? opts[Math.floor(simulationRandom() * opts.length)] : -1;
         }
         function placeTraffic(c) {
             for (let tries = 0; tries < 14; tries++) {
-                const ang = Math.random() * Math.PI * 2;
-                const dist = 60 + Math.random() * 150;
+                const ang = simulationRandom() * Math.PI * 2;
+                const dist = 60 + simulationRandom() * 150;
                 const s = snapRoad(car.x + Math.cos(ang) * dist, car.z + Math.sin(ang) * dist, 40, VEH[c.type].maxCls);
                 if (!s) continue;
                 const k = s.k;
                 if ((c.type === 'cargo' || c.type === 'trailer') && tries < 11 && !isTruckRoad(k)) continue;
-                const dir = eone[k] === 1 ? 0 : eone[k] === -1 ? 1 : Math.random() < 0.5 ? 0 : 1;
+                const dir = eone[k] === 1 ? 0 : eone[k] === -1 ? 1 : simulationRandom() < 0.5 ? 0 : 1;
                 c.k = k;
                 c.dir = dir;
                 c.u = dir === 0 ? s.along : elen[k] - s.along;
-                c.v = 4 + Math.random() * 5;
+                c.v = 4 + simulationRandom() * 5;
                 c.hold = 0;
                 trafficPose(c);
                 if (Math.hypot(c.x - car.x, c.z - car.z) < 35) continue;
@@ -2877,6 +3044,7 @@
                 }
                 c.v += clamp(target - c.v, -14 * dt, VEH[c.type].acc * dt);
                 c.u += c.v * dt;
+                if (models) c.spin = ((c.spin || 0) + c.v * dt / 0.38) % (Math.PI * 2);
                 if (c.u >= elen[c.k]) {
                     // end of this road segment: take one of the roads that leave the junction
                     const node = c.dir === 0 ? eb[c.k] : ea[c.k];
@@ -2911,7 +3079,7 @@
         }
 
         /* ---------- driving rules: crashes, sidewalk, wrong way ---------- */
-        const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+        const pick = (arr) => arr[Math.floor(simulationRandom() * arr.length)];
         function say(who, text, mood, secs) {
             cam.msg = { who, text, t: secs || 4 };
             if (who === 'RIDER') cam.cueP = { mood, t: 3 };
@@ -3039,24 +3207,24 @@
             return ph >= 20 ? SIG_CYCLE - ph : 0;
         }
         function spawnPed() {
-            if (cwCache.length && Math.random() < 0.4 && peds.filter((p) => p.cw).length < 6) {
-                const cw = cwCache[Math.floor(Math.random() * cwCache.length)];
-                if (!peds.some((p) => p.cw === cw)) {
-                    const flip = Math.random() < 0.5;
+            if (cwCache.length && simulationRandom() < 0.4 && peds.filter((p) => p.cw).length < 6) {
+                const cw = cwCache[Math.floor(simulationRandom() * cwCache.length)];
+                if (!insideBuilding(...cw.e1) && !insideBuilding(...cw.e2) && !peds.some((p) => p.cw === cw)) {
+                    const flip = simulationRandom() < 0.5;
                     const from = flip ? cw.e1 : cw.e2;
                     const to = flip ? cw.e2 : cw.e1;
-                    peds.push({ x: from[0], z: from[1], tx: to[0], tz: to[1], cw, mode: 'wait', dx: 0, dz: 0, sp: 1.4, hit: 0, mesh: makeRider(pick(PED_COLORS)), ph: Math.random() * 6 });
+                    peds.push({ x: from[0], z: from[1], tx: to[0], tz: to[1], cw, mode: 'wait', dx: 0, dz: 0, sp: 1.4, hit: 0, mesh: makeRider(pick(PED_COLORS)), ph: simulationRandom() * 6 });
                     return;
                 }
             }
-            const a = Math.random() * Math.PI * 2;
-            const r = 28 + Math.random() * 62;
+            const a = simulationRandom() * Math.PI * 2;
+            const r = 28 + simulationRandom() * 62;
             const x = car.x + Math.cos(a) * r;
             const z = car.z + Math.sin(a) * r;
             const q = roadQuery(x, z);
-            if (q.surf !== 'sidewalk' || q.edge < 0 || ebr[q.edge] > 0 || liftedEdge[q.edge]) return;
-            const sgn = Math.random() < 0.5 ? 1 : -1;
-            peds.push({ x, z, dx: q.tx * sgn, dz: q.tz * sgn, mode: 'walk', sp: 1.1 + Math.random() * 0.7, hit: 0, mesh: makeRider(pick(PED_COLORS)), ph: Math.random() * 6 });
+            if (q.surf !== 'sidewalk' || q.edge < 0 || ebr[q.edge] > 0 || liftedEdge[q.edge] || insideBuilding(x, z)) return;
+            const sgn = simulationRandom() < 0.5 ? 1 : -1;
+            peds.push({ x, z, dx: q.tx * sgn, dz: q.tz * sgn, mode: 'walk', sp: 1.1 + simulationRandom() * 0.7, hit: 0, mesh: makeRider(pick(PED_COLORS)), ph: simulationRandom() * 6 });
         }
         function updatePeds(dt) {
             if (mode !== 'play') {
@@ -3070,7 +3238,7 @@
             }
             const dens = clamp(0.25 + hourTraffic(tod) * 0.75, 0, 1) * (0.35 + 0.65 * daylight());
             const want = Math.round(4 + (PED_MAX - 4) * dens);
-            if (peds.length < want && Math.random() < 0.25) spawnPed();
+            if (peds.length < want && simulationRandom() < 0.25) spawnPed();
             for (let i = peds.length - 1; i >= 0; i--) {
                 const p = peds[i];
                 const far = Math.hypot(p.x - car.x, p.z - car.z) > 115;
@@ -3095,7 +3263,7 @@
                         p.x = p.tx;
                         p.z = p.tz;
                         p.mode = 'walk'; // reached the far kerb: carries on along that sidewalk
-                        const sgn = Math.random() < 0.5 ? 1 : -1;
+                        const sgn = simulationRandom() < 0.5 ? 1 : -1;
                         p.dx = p.cw.dI.dx * sgn;
                         p.dz = p.cw.dI.dz * sgn;
                         p.cw = null;
@@ -3108,7 +3276,7 @@
                 const nx = p.x + p.dx * p.sp * dt;
                 const nz = p.z + p.dz * p.sp * dt;
                 const q = roadQuery(nx, nz);
-                if (q.surf === 'sidewalk' && !(q.edge >= 0 && liftedEdge[q.edge])) {
+                if (q.surf === 'sidewalk' && !(q.edge >= 0 && liftedEdge[q.edge]) && !insideBuilding(nx, nz)) {
                     p.x = nx;
                     p.z = nz;
                 } else {
@@ -3350,10 +3518,13 @@
         /* ---------- language: follows the site switcher, then the system language (EN / ES / JA) ---------- */
         const I18N = {
             en: {
+                mapHelp: 'Wheel or +/− to zoom · drag to move · M to close',
+                touchGas: 'GAS', touchBrake: 'BRAKE<br>REV', touchHand: 'HAND<br>BRAKE', touchLeft: 'Steer left', touchRight: 'Steer right',
+                mapCredit: 'Map © OpenStreetMap contributors · Buildings © Overture Maps Foundation · Heights derived from INEGI 5 m elevation models',
                 press: 'PRESS SPACE BAR TO PLAY', tap: 'TAP TO PLAY', skipK: 'SKIP · SPACE', skipT: 'TAP TO SKIP ▸',
                 earn: 'EARNINGS · MXN', map: 'MAP', sndOn: 'SOUND ON', sndOff: 'SOUND OFF', decline: 'Decline', accept: 'Accept',
                 online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', redLight: '⚠ RED LIGHT', policeStop: '🚔 POLICE · PULL OVER', policeWarn: 'Officer: ticket issued. Drive carefully.', camHead: 'FRONT CAM', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
-                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> accelerate &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> brake &amp; reverse &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / stick steer &nbsp;·&nbsp; <b>SPACE</b> handbrake<br/><b>O</b> online / offline &nbsp;·&nbsp; <b>ENTER</b> accept &nbsp;·&nbsp; <b>X</b> decline &nbsp;·&nbsp; <b>M</b> city map &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> next song &nbsp;·&nbsp; <b>G</b> graphics (ASCII / Doom)<br/>Earn the shift goal before time runs out. Go online, pick riders up at the glowing markers, follow the GPS, mind the one-way arrows, and watch the battery.<br/><small>Map data © OpenStreetMap contributors · Buildings © Overture Maps Foundation</small>',
+                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> accelerate &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> brake &amp; reverse &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / stick steer &nbsp;·&nbsp; <b>SPACE</b> handbrake<br/><b>O</b> online / offline &nbsp;·&nbsp; <b>ENTER</b> accept &nbsp;·&nbsp; <b>X</b> decline &nbsp;·&nbsp; <b>M</b> city map &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> next song &nbsp;·&nbsp; <b>G</b> graphics (ASCII / Doom)<br/>Earn the shift goal before time runs out. Go online, pick riders up at the glowing markers, follow the GPS, mind the one-way arrows, and watch the battery.<br/><small>Map data © OpenStreetMap contributors · Buildings © Overture Maps Foundation · Building heights derived from INEGI 5 m elevation models</small>',
                 hintK: '<kbd>W</kbd> gas &nbsp; <kbd>S</kbd> brake &nbsp; <kbd>O</kbd> online &nbsp; <kbd>M</kbd> map &nbsp; <kbd>Enter</kbd> accept &nbsp; <kbd>X</kbd> decline &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Space</kbd> handbrake',
                 hintP: '<kbd>Stick</kbd> steer &nbsp; <kbd>RT</kbd> gas &nbsp; <kbd>LT</kbd> brake &nbsp; <kbd>A</kbd> accept &nbsp; <kbd>B</kbd> decline &nbsp; <kbd>Y</kbd> online &nbsp; <kbd>X</kbd> handbrake &nbsp; <kbd>Start</kbd> map &nbsp; <kbd>D-pad</kbd> radio',
                 goal: (g, h) => `Goal: $${g} MXN in ${h} h · press O to go online`,
@@ -3364,10 +3535,13 @@
                 skipMsg: 'If the video does not start, skip to continue.', charging: 'charging',
             },
             es: {
+                mapHelp: 'Rueda o +/− para acercar · arrastra para mover · M para cerrar',
+                touchGas: 'ACEL.', touchBrake: 'FRENO<br>REV.', touchHand: 'FRENO<br>MANO', touchLeft: 'Girar a la izquierda', touchRight: 'Girar a la derecha',
+                mapCredit: 'Mapa © colaboradores de OpenStreetMap · Edificios © Overture Maps Foundation · Alturas derivadas de los modelos de elevación de 5 m del INEGI',
                 press: 'PRESIONA ESPACIO PARA JUGAR', tap: 'TOCA PARA JUGAR', skipK: 'SALTAR · ESPACIO', skipT: 'TOCA PARA SALTAR ▸',
                 earn: 'GANANCIAS · MXN', map: 'MAPA', sndOn: 'SONIDO SÍ', sndOff: 'SONIDO NO', decline: 'Rechazar', accept: 'Aceptar',
                 online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', redLight: '⚠ SEMÁFORO EN ROJO', policeStop: '🚔 POLICÍA · ORILLATE', policeWarn: 'Oficial: multa levantada. Maneja con cuidado.', camHead: 'CÁMARA', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
-                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> acelerar &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> frenar y reversa &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / palanca dirigir &nbsp;·&nbsp; <b>ESPACIO</b> freno de mano<br/><b>O</b> conectar / desconectar &nbsp;·&nbsp; <b>ENTER</b> aceptar &nbsp;·&nbsp; <b>X</b> rechazar &nbsp;·&nbsp; <b>M</b> mapa &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> siguiente canción &nbsp;·&nbsp; <b>G</b> gráficos (ASCII / Doom)<br/>Junta la meta del turno antes de que se acabe el tiempo. Conéctate, recoge pasajeros en las marcas brillantes, sigue el GPS, respeta las flechas de sentido y cuida la batería.<br/><small>Datos del mapa © colaboradores de OpenStreetMap · Edificios © Overture Maps Foundation</small>',
+                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> acelerar &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> frenar y reversa &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / palanca dirigir &nbsp;·&nbsp; <b>ESPACIO</b> freno de mano<br/><b>O</b> conectar / desconectar &nbsp;·&nbsp; <b>ENTER</b> aceptar &nbsp;·&nbsp; <b>X</b> rechazar &nbsp;·&nbsp; <b>M</b> mapa &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> siguiente canción &nbsp;·&nbsp; <b>G</b> gráficos (ASCII / Doom)<br/>Junta la meta del turno antes de que se acabe el tiempo. Conéctate, recoge pasajeros en las marcas brillantes, sigue el GPS, respeta las flechas de sentido y cuida la batería.<br/><small>Datos del mapa © colaboradores de OpenStreetMap · Edificios © Overture Maps Foundation · Alturas derivadas de modelos de elevación de 5 m del INEGI</small>',
                 hintK: '<kbd>W</kbd> acelerar &nbsp; <kbd>S</kbd> frenar &nbsp; <kbd>O</kbd> conectar &nbsp; <kbd>M</kbd> mapa &nbsp; <kbd>Enter</kbd> aceptar &nbsp; <kbd>X</kbd> rechazar &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Espacio</kbd> freno de mano',
                 hintP: '<kbd>Palanca</kbd> dirigir &nbsp; <kbd>RT</kbd> acelerar &nbsp; <kbd>LT</kbd> frenar &nbsp; <kbd>A</kbd> aceptar &nbsp; <kbd>B</kbd> rechazar &nbsp; <kbd>Y</kbd> conectar &nbsp; <kbd>X</kbd> freno de mano &nbsp; <kbd>Start</kbd> mapa &nbsp; <kbd>Cruceta</kbd> radio',
                 goal: (g, h) => `Meta: $${g} MXN en ${h} h · presiona O para conectarte`,
@@ -3378,10 +3552,13 @@
                 skipMsg: 'Si el video no inicia, salta para continuar.', charging: 'cargando',
             },
             ja: {
+                mapHelp: 'ホイールまたは +/− で拡大縮小 · ドラッグで移動 · M で閉じる',
+                touchGas: 'アクセル', touchBrake: 'ブレーキ<br>後退', touchHand: '駐車<br>ブレーキ', touchLeft: '左に曲がる', touchRight: '右に曲がる',
+                mapCredit: '地図 © OpenStreetMap contributors · 建物 © Overture Maps Foundation · 建物の高さはINEGIの5 m標高モデルから算出',
                 press: 'スペースキーでプレイ', tap: 'タップしてプレイ', skipK: 'スキップ · SPACE', skipT: 'タップでスキップ ▸',
                 earn: '収入 · MXN', map: 'マップ', sndOn: 'サウンド ON', sndOff: 'サウンド OFF', decline: '拒否', accept: '承諾',
                 online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', redLight: '⚠ 赤信号', policeStop: '🚔 警察 · 停車してください', policeWarn: '警官: 切符を切られました。安全運転で。', camHead: 'フロントカメラ', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
-                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> アクセル &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> ブレーキ・バック &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / スティック ハンドル &nbsp;·&nbsp; <b>SPACE</b> サイドブレーキ<br/><b>O</b> オンライン切替 &nbsp;·&nbsp; <b>ENTER</b> 承諾 &nbsp;·&nbsp; <b>X</b> 拒否 &nbsp;·&nbsp; <b>M</b> マップ &nbsp;·&nbsp; <b>T</b> ラジオ &nbsp;·&nbsp; <b>N</b> 次の曲 &nbsp;·&nbsp; <b>G</b> グラフィック (ASCII / Doom)<br/>時間内にシフトの目標を稼ごう。オンラインにして光るマーカーで乗客を乗せ、GPSに従い、一方通行の矢印を守り、バッテリーに注意。<br/><small>地図データ © OpenStreetMap contributors · 建物 © Overture Maps Foundation</small>',
+                keys: '<b>W</b>/<b>↑</b> / <b>RT</b> アクセル &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> ブレーキ・バック &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / スティック ハンドル &nbsp;·&nbsp; <b>SPACE</b> サイドブレーキ<br/><b>O</b> オンライン切替 &nbsp;·&nbsp; <b>ENTER</b> 承諾 &nbsp;·&nbsp; <b>X</b> 拒否 &nbsp;·&nbsp; <b>M</b> マップ &nbsp;·&nbsp; <b>T</b> ラジオ &nbsp;·&nbsp; <b>N</b> 次の曲 &nbsp;·&nbsp; <b>G</b> グラフィック (ASCII / Doom)<br/>時間内にシフトの目標を稼ごう。オンラインにして光るマーカーで乗客を乗せ、GPSに従い、一方通行の矢印を守り、バッテリーに注意。<br/><small>地図データ © OpenStreetMap contributors · 建物 © Overture Maps Foundation · 建物の高さはINEGIの5 m標高モデルから算出</small>',
                 hintK: '<kbd>W</kbd> アクセル &nbsp; <kbd>S</kbd> ブレーキ &nbsp; <kbd>O</kbd> オンライン &nbsp; <kbd>M</kbd> マップ &nbsp; <kbd>Enter</kbd> 承諾 &nbsp; <kbd>X</kbd> 拒否 &nbsp; <kbd>T</kbd> ラジオ &nbsp; <kbd>Space</kbd> サイドブレーキ',
                 hintP: '<kbd>スティック</kbd> ハンドル &nbsp; <kbd>RT</kbd> アクセル &nbsp; <kbd>LT</kbd> ブレーキ &nbsp; <kbd>A</kbd> 承諾 &nbsp; <kbd>B</kbd> 拒否 &nbsp; <kbd>Y</kbd> オンライン &nbsp; <kbd>X</kbd> サイドブレーキ &nbsp; <kbd>Start</kbd> マップ &nbsp; <kbd>十字キー</kbd> ラジオ',
                 goal: (g, h) => `目標: ${h}時間で$${g} MXN · Oでオンライン`,
@@ -3419,7 +3596,7 @@
         const radioEl = new Audio();
         radioEl.preload = 'none';
         let radioOn = false;
-        let radioIdx = Math.floor(Math.random() * RADIO.length);
+        let radioIdx = Math.floor(simulationRandom() * RADIO.length);
         let radioBtn = null;
         let gfxBtn = null;
         const THREE_URL = 'https://bsenzio.github.io/UBRAction3D/'; // the fully textured 3D version lives in its own repository (GitHub Pages)
@@ -3483,13 +3660,13 @@
             c.sort((a, b) => a.d - b.d);
             const near = c.filter((x) => x.d < radius);
             const pool = near.length ? near : c.slice(0, 2);
-            return pool[Math.floor(Math.random() * pool.length)].i;
+            return pool[Math.floor(simulationRandom() * pool.length)].i;
         }
         function spawnFare(near) {
             const used = new Set(fares.map((f) => f.spot));
             const spot = near != null ? near : localSpot(car.x, car.z, used, 1800);
             const dest = localSpot(SPOTS[spot].doorX, SPOTS[spot].doorZ, new Set([spot]), 1800);
-            const color = RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)];
+            const color = RIDER_COLORS[Math.floor(simulationRandom() * RIDER_COLORS.length)];
             fares.push({ spot, dest, color, mesh: makeRider(color), beacon: makeBeacon('#ffc34d'), boarding: 0 });
         }
         function dropFareMeshes(f) {
@@ -3584,7 +3761,7 @@
                     say('DRIVER', 'Lo haré mejor la próxima.', 'worry');
                 }
                 mission = null;
-                dispatchT = 5 + Math.random() * 5;
+                dispatchT = 5 + simulationRandom() * 5;
             }
             const S = SPOTS[dest];
             walkers.push({ mesh: makeRider(color), x: car.x, z: car.z, tx: S.doorX, tz: S.doorZ });
@@ -3673,7 +3850,7 @@
         }
         function refreshSurge() {
             ZONES.forEach((z) => {
-                z.surge = Math.random() < 0.55 ? 1 : Math.round((1.2 + Math.random() * 0.7) * 10) / 10;
+                z.surge = simulationRandom() < 0.55 ? 1 : Math.round((1.2 + simulationRandom() * 0.7) * 10) / 10;
             });
         }
         refreshSurge();
@@ -3685,12 +3862,12 @@
             // requests come from the zone the driver is in (or very close by)
             const inZone = cands.filter((c) => SPOTS[c.i].zone === zone || c.d < 2500);
             const pool = (inZone.length ? inZone : cands.slice(0, 3)).slice(0, 5);
-            const pickup = pool[Math.floor(Math.random() * pool.length)].i;
+            const pickup = pool[Math.floor(simulationRandom() * pool.length)].i;
             const same = SPOTS.map((s, i) => i).filter((i) => i !== pickup && SPOTS[i].zone === SPOTS[pickup].zone);
             let dest;
-            if (same.length && Math.random() < 0.6) dest = same[Math.floor(Math.random() * same.length)];
+            if (same.length && simulationRandom() < 0.6) dest = same[Math.floor(simulationRandom() * same.length)];
             else {
-                do dest = Math.floor(Math.random() * N);
+                do dest = Math.floor(simulationRandom() * N);
                 while (dest === pickup);
             }
             const P = SPOTS[pickup];
@@ -3701,7 +3878,7 @@
             const etaMin = Math.max(1, Math.round((pickKm / 28) * 60));
             const surge = P.zone.surge;
             // simulated fare: base + per km + per minute, times the zone's demand multiplier
-            const party = Math.random() < 0.62 ? 1 : Math.random() < 0.7 ? 2 : 3;
+            const party = simulationRandom() < 0.62 ? 1 : simulationRandom() < 0.7 ? 2 : 3;
             const fare = Math.round(Math.max(45, (22 + 6 * tripKm + 1.1 * tripMin) * surge) * (1 + 0.22 * (party - 1)));
             offer = {
                 pickup,
@@ -3713,9 +3890,9 @@
                 etaMin,
                 tripKm,
                 tripMin,
-                name: NAMES[Math.floor(Math.random() * NAMES.length)],
-                rating: (4.6 + Math.random() * 0.4).toFixed(2),
-                color: RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)],
+                name: NAMES[Math.floor(simulationRandom() * NAMES.length)],
+                rating: (4.6 + simulationRandom() * 0.4).toFixed(2),
+                color: RIDER_COLORS[Math.floor(simulationRandom() * RIDER_COLORS.length)],
                 zone: zone.name,
                 left: 15,
                 total: 15,
@@ -3727,7 +3904,7 @@
             offer.patience = Math.round(etaGame * 1.8 + 28);
             const pWait = 0.2 + (5 - riderRating) * 1.2 + 0.3 * busy; // lower rating / busier zone = more waiting
             offer.delay =
-                Math.random() < pWait ? Math.round(6 + Math.random() * (14 + 60 * (5 - riderRating + busy * 0.5))) : 0;
+                simulationRandom() < pWait ? Math.round(6 + simulationRandom() * (14 + 60 * (5 - riderRating + busy * 0.5))) : 0;
             offer.maxWait = 70;
             offerBeepT = 0;
             showOffer();
@@ -3769,7 +3946,7 @@
             }
             offer = null;
             hideOffer();
-            dispatchT = 4 + Math.random() * 5;
+            dispatchT = 4 + simulationRandom() * 5;
         }
         function setOnline(on) {
             if (on === online) return;
@@ -3889,6 +4066,7 @@
             car.v = v;
             let steer = (left ? 1 : 0) - (right ? 1 : 0);
             if (Math.abs(pad.steer) > Math.abs(steer)) steer = pad.steer;
+            car.steer = steer * 0.5;
             car.th += ((steer * 1.9 * clamp(v / 7, -1, 1)) / (1 + Math.abs(v) / 38)) * dt;
             move(v * dt);
         }
@@ -4194,7 +4372,7 @@
             '<div class="ubr-zoom"><button type="button" data-z="in" aria-label="Zoom in">+</button>' +
             '<button type="button" data-z="out" aria-label="Zoom out">−</button>' +
             '<button type="button" data-z="car" aria-label="Centre on the taxi">⌖</button></div>' +
-            '<p><b class="ubr-world-pause">⏸ PAUSED</b> · QUERÉTARO · wheel or +/− to zoom · drag to move · <kbd>M</kbd> close · Map data © OpenStreetMap contributors · Buildings © Overture Maps Foundation (OpenStreetMap, Microsoft, Google Open Buildings)</p></div>';
+            '<p><b class="ubr-world-pause"></b> · QUERÉTARO · <span class="ubr-world-help"></span> · <span class="ubr-world-credit"></span></p></div>';
         document.body.append(hud);
         const $ = (s) => hud.querySelector(s);
         const elScore = $('.ubr-score b');
@@ -5078,7 +5256,7 @@
             const day = daylight();
             const sp = Math.abs(car.v);
             g.save();
-            if (cam.shake > 0) g.translate((Math.random() - 0.5) * 9 * cam.shake, (Math.random() - 0.5) * 9 * cam.shake);
+            if (cam.shake > 0) g.translate((effectsRandom() - 0.5) * 9 * cam.shake, (effectsRandom() - 0.5) * 9 * cam.shake);
             const gr = g.createLinearGradient(0, 0, 0, H);
             gr.addColorStop(0, day > 0.5 ? '#3c5b7e' : '#101e34');
             gr.addColorStop(1, day > 0.5 ? '#1c2c40' : '#070d18');
@@ -5511,6 +5689,7 @@
             updateChunks(1);
             applyDaylight();
             const sunA = (Math.PI * (tod - 6)) / 12;
+            followSun?.(car, sunA);
             sunMesh.position.set(Math.cos(sunA) * 300, Math.sin(sunA) * 240, -220);
             moonMesh.position.set(-Math.cos(sunA) * 300, -Math.sin(sunA) * 240, -220);
             for (const c of traffic) {
@@ -5523,6 +5702,7 @@
                     c.bar[1].emissiveIntensity = on ? 0.2 : 2;
                 }
                 c.mesh.rotation.y = c.yaw;
+                models?.poseVehicle(c.mesh, c.spin || 0, 0, Math.floor(t * 4) % 2 === 0);
             }
             carGroup.position.set(car.x, car.y, car.z);
             carGroup.rotation.order = 'YZX';
@@ -5534,12 +5714,16 @@
             carGroup.rotation.y = car.th;
             const spin = car.odo / 0.38;
             wheelPivots.forEach((p) => (p.rotation.z = -spin));
+            models?.poseVehicle(carGroup, car.odo / 0.35, mode === 'play' ? car.steer || 0 : 0, false);
             const pulse = Math.sin(t * 4) > 0 ? 1.3 : 0.2;
             blinkers.forEach((b) => (b.emissiveIntensity = pulse));
             sign.material = pass ? signBusy : signFree;
+            const modelSign = carGroup.userData.modelState?.lamps.taxi_sign;
+            if (modelSign) modelSign.emissive.copy(sign.material.emissive).multiplyScalar(0.55);
             passHead.visible = !!pass;
             if (pass) passHead.material.color.set(pass.color);
             for (const f of fares) {
+                models?.posePerson(f.mesh, f.boarding > 0, t);
                 const S = SPOTS[f.spot];
                 const dx = S.doorX;
                 const dz = S.doorZ;
@@ -5560,9 +5744,17 @@
                 destBeacon.material.opacity = 0.45 + 0.2 * Math.sin(t * 5);
             }
             for (const w of walkers) {
+                models?.posePerson(w.mesh, true, t);
                 w.mesh.position.set(w.x, terrainY(w.x, w.z) + 0.2 + Math.abs(Math.sin(t * 9)) * 0.07, w.z);
+                w.mesh.rotation.y = Math.atan2(w.z - w.tz, w.tx - w.x);
+            }
+            if (models) for (const officer of OFFICERS) {
+                if (officer.shown) models.posePerson(officer.mesh, false, t);
             }
             for (const p of peds) {
+                models?.posePerson(p.mesh, !p.hit && p.mode !== 'wait', t + p.ph);
+                if (models && !p.hit) p.mesh.rotation.y = p.mode === 'cross'
+                    ? Math.atan2(p.z - p.tz, p.tx - p.x) : Math.atan2(-p.dz, p.dx);
                 p.mesh.position.set(p.x, terrainY(p.x, p.z) + (p.hit ? 0.5 : 0.2 + Math.abs(Math.sin(t * 8 + p.ph)) * 0.06), p.z);
                 p.mesh.rotation.z = p.hit ? Math.PI / 2 : 0;
             }
@@ -5572,8 +5764,8 @@
             const fx = Math.cos(camTh);
             const fz = -Math.sin(camTh);
             const sway = mode === 'play' ? 0 : Math.sin(t * 0.07) * 6;
-            camera.position.set(car.x - fx * 27 - fz * sway, car.y + 15.5 + Math.sin(t * 0.05) * 0.8, car.z - fz * 27 + fx * sway);
-            camera.lookAt(car.x + fx * 13, car.y + 1.5, car.z + fz * 13);
+            camera.position.set(car.x - fx * 13 - fz * sway, car.y + 4.1, car.z - fz * 13 + fx * sway);
+            camera.lookAt(car.x + fx * 2.4, car.y + 0.6, car.z + fz * 2.4);
             sky.position.set(camera.position.x, car.y, camera.position.z);
         }
 
@@ -5671,11 +5863,17 @@
             deckWalkMat.map = on ? walkTex : null;
             deckMat.color.setHex(on ? 0x6a6d78 : gfxOrig.road);
             deckWalkMat.color.setHex(on ? 0xa8a49a : gfxOrig.walk);
-            bldWallMat.map = on ? wallTex : null;
+            bldWallMat.map = facadeAtlas?.wall || (on ? wallTex : null);
             groundMat.color.setHex(on ? 0x7d8a62 : gfxOrig.ground);
             roadMat.color.setHex(on ? 0x6a6d78 : gfxOrig.road);
             walkMat.color.setHex(on ? 0xa8a49a : gfxOrig.walk);
-            bldRoofMat.color.setHex(on ? 0x8a5a48 : gfxOrig.roof);
+            bldRoofMat.color.setHex(facadeAtlas ? 0xbcb6ae : on ? 0x8a5a48 : gfxOrig.roof);
+            if (facadeAtlas) {
+                // Palette swatches are sRGB; Three r128 lights the surface in linear space.
+                for (const material of [groundMat, roadMat, walkMat, deckMat, deckWalkMat, bldRoofMat]) {
+                    material.color.convertSRGBToLinear();
+                }
+            }
             [groundMat, roadMat, walkMat, deckMat, deckWalkMat, bldWallMat, bldRoofMat].forEach((m) => (m.needsUpdate = true));
             canvas.style.imageRendering = on ? 'pixelated' : '';
             if (gfxBtn) gfxBtn.textContent = `GFX · ${gfx === 'doom' ? 'DOOM' : 'ASCII'}`;
@@ -5787,26 +5985,28 @@
         }
         function syncSprites() {
             const on = retro();
-            if (!on && !sprites.size) return;
+            if (!on && !models && !sprites.size) return;
+            const distant = (mesh, range) => models &&
+                (mesh.position.x - car.x) ** 2 + (mesh.position.z - car.z) ** 2 > range * range;
             const live = new Set();
             const dim = 0.35 + 0.65 * daylight();
             const camFx = Math.cos(camTh);
             const camFz = -Math.sin(camTh);
             const person = (obj, mesh, shown, knocked) => {
-                if (!on || !shown) {
+                if (!shown || (!on && !distant(mesh, 68))) {
                     mesh.visible = !!shown;
                     return;
                 }
                 mesh.visible = false;
                 live.add(obj);
-                const col = '#' + (mesh.children[0] ? mesh.children[0].material.color.getHexString() : 'cccccc');
+                const col = mesh.userData.riderColor;
                 const h = knocked ? 0.5 : 1.9;
                 const sp = spriteOf(obj, personTex(col), knocked ? 1.9 : 0.95, h);
                 sp.position.set(mesh.position.x, mesh.position.y + h / 2 - 0.1, mesh.position.z);
                 sp.material.color.setScalar(dim);
             };
             for (const c of traffic) {
-                if (!on || !c.active) {
+                if (!c.active || (!on && !distant(c.mesh, 96))) {
                     c.mesh.visible = !!c.active;
                     continue;
                 }
@@ -6427,7 +6627,8 @@
         const frameMs = () => (STANDALONE ? 1000 / 60 : mode === 'play' ? 1000 / 24 : innerWidth < 700 ? 1000 / 10 : 1000 / 15);
         function frame(now) {
             raf = requestAnimationFrame(frame);
-            if (now - last < frameMs()) return;
+            if (now - last + 0.8 < frameMs()) return;
+            adjustResolution(now - last);
             const dt = Math.min(0.1, (now - last) / 1000);
             last = now;
             update(dt);
@@ -6478,6 +6679,13 @@
                 if (el) el.innerHTML = v;
             };
             set('.ubr-score span', tr('earn'));
+            set('[data-k="gas"]', tr('touchGas'), touchEl);
+            set('[data-k="brake"]', tr('touchBrake'), touchEl);
+            set('[data-k="hand"]', tr('touchHand'), touchEl);
+            touchEl.querySelector('[data-k="left"]').setAttribute('aria-label', tr('touchLeft'));
+            touchEl.querySelector('[data-k="right"]').setAttribute('aria-label', tr('touchRight'));
+            set('.ubr-world-help', tr('mapHelp'));
+            set('.ubr-world-credit', tr('mapCredit'));
             set('.ubr-mapbtn', `${tr('map')} <kbd>M</kbd>`);
             set('.ubr-decline', `${tr('decline')} <kbd>X</kbd>`);
             set('.ubr-accept', `${tr('accept')} <kbd>Enter</kbd>`);

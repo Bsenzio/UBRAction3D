@@ -17,6 +17,9 @@ Touch: on-screen buttons. The interface follows your browser language (EN / ES /
 
 ## Data and credits
 - Roads and street names: © OpenStreetMap contributors (ODbL). Building footprints: © Overture Maps Foundation (merging OpenStreetMap, Microsoft ML Buildings and Google Open Buildings). Both are processed into `assets/map/`.
-- Terrain: SRTM elevation.
+- Lane counts, driveway geometry, traffic islands and tagged building uses: © OpenStreetMap contributors, Geofabrik Mexico extract of 5 December 2026. Building palettes outside the tagged coverage are inferred from the footprint and location.
+- Terrain: INEGI 5 m digital terrain models averaged onto a 40 m grid. SRTM fills gaps.
+- Building heights: derived by UBR Action from INEGI's 5 m digital surface and terrain models. Uncovered or insufficiently sampled footprints retain their Overture height or deterministic estimate.
+- ORA 03 taxi model created with Meshy. Model provenance and production notes are in `assets/models/README.md`.
 - Character art: AI-generated, owned by the author.
 - Music: streamed from the portfolio site.

@@ -1,0 +1,112 @@
+// Repeating two-storey bays share one colour atlas and one night-light mask.
+window.createQroFacades = function (THREE, material) {
+    const size = 128;
+    const makeCanvas = () => Object.assign(document.createElement('canvas'), { width: size * 8, height: size });
+    const paint = makeCanvas();
+    const lights = makeCanvas();
+    const g = paint.getContext('2d');
+    const night = lights.getContext('2d');
+    night.fillRect(0, 0, lights.width, size);
+    function pane(x, y, w, h, lit) {
+        g.fillStyle = '#ded6bf';
+        g.fillRect(x - 2, y - 2, w + 4, h + 5);
+        g.fillStyle = '#556674';
+        g.fillRect(x, y, w, h);
+        g.fillStyle = '#9fb1b4';
+        g.fillRect(x, y, w, 3);
+        if (lit) {
+            night.fillStyle = '#e6af72';
+            night.fillRect(x, y + 3, w, h - 3);
+        }
+        g.fillStyle = '#323b43';
+        g.fillRect(x + Math.floor(w / 2), y, 2, h);
+    }
+    for (let style = 0; style < 5; style++) {
+        g.save();
+        night.save();
+        g.translate(style * size, 0);
+        night.translate(style * size, 0);
+        g.fillStyle = ['#eee1bd', '#edc9a4', '#a4b7ba', '#c1c1b7', '#dfc19c'][style];
+        g.fillRect(0, 0, size, size);
+        for (let y = 0; y < size; y += 64) {
+            if (style === 4) {
+                pane(4, y + 16, 79, 44, true);
+                pane(91, y + 16, 33, 47, false);
+                g.fillStyle = '#8a452d';
+                g.fillRect(0, y + 5, size, 10);
+                for (let x = 0; x < size; x += 16) {
+                    g.fillStyle = '#e7d5b5';
+                    g.fillRect(x, y + 5, 6, 10);
+                }
+            } else if (style === 3) {
+                g.fillStyle = '#87928b';
+                for (let x = 0; x < size; x += 5) g.fillRect(x, y, 1, 64);
+                pane(12, y + 9, 103, 13, false);
+            } else if (style === 2) {
+                for (let x = 0; x < size; x += 32) pane(x + 2, y + 3, 28, 54, (x + y) % 96 === 0);
+            } else {
+                g.fillStyle = '#bfae99';
+                g.fillRect(0, y + 60, size, 4);
+                for (let x = 12; x < size; x += 64) {
+                    if (style === 1) {
+                        g.fillStyle = '#a46f50';
+                        g.beginPath();
+                        g.arc(x + 20, y + 26, 21, Math.PI, 2 * Math.PI);
+                        g.fill();
+                        g.fillRect(x - 1, y + 25, 42, 32);
+                    }
+                    pane(x + 4, y + 21, 32, 31, (x === 12) === (y === 0));
+                }
+            }
+        }
+        g.restore();
+        night.restore();
+    }
+    material.map = new THREE.CanvasTexture(paint);
+    material.emissiveMap = new THREE.CanvasTexture(lights);
+    // The tile number is constant over each triangle. Repeat in metres inside the selected bay.
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = 'attribute float facadeStyle; varying float vFacadeStyle;\n' +
+            shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vFacadeStyle = facadeStyle;');
+        shader.fragmentShader = 'varying float vFacadeStyle;\n' + shader.fragmentShader;
+        const style = '(vFacadeStyle == 4.0 && vUv.y >= 3.2 ? 0.0 : vFacadeStyle)';
+        const uv = 'vec2((' + style + ' + clamp(fract(vUv.x / 8.0), 0.008, 0.992)) / 8.0, fract(vUv.y / 6.4))';
+        for (const part of ['map_fragment', 'emissivemap_fragment']) {
+            shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <' + part + '>', THREE.ShaderChunk[part].replace(/\bvUv\b/g, uv),
+            );
+        }
+    };
+    const roof = makeCanvas();
+    roof.width = roof.height = size;
+    const r = roof.getContext('2d');
+    r.fillStyle = '#c8c3bc';
+    r.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y += 32) {
+        r.fillStyle = '#b1aaa2';
+        r.fillRect(0, y, size, 1);
+        r.fillRect(y % 64, y, 1, 32);
+    }
+    const roofMap = new THREE.CanvasTexture(roof);
+    roofMap.wrapS = roofMap.wrapT = THREE.RepeatWrapping;
+    return { wall: material.map, roof: roofMap };
+};
+
+window.createQroLighting = function (THREE, renderer, scene, sun) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.77;
+    if (matchMedia('(pointer: coarse)').matches) return;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 275 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = 0.08;
+    scene.add(sun.target);
+    return (car, angle) => {
+        const x = Math.round(car.x), z = Math.round(car.z);
+        sun.target.position.set(x, car.y, z);
+        sun.position.set(x + 115 * Math.cos(angle), car.y + 40 + 100 * Math.abs(Math.sin(angle)), z - 45);
+    };
+};
