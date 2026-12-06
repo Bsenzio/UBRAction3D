@@ -23,6 +23,7 @@
     }
     const groups = [
         ['Vehículos|Vehicles|車両', {
+            ...Object.fromEntries(window.UBR_ROAD_FLEET.map(([id, , , , label]) => ['veh_' + id, label])),
             ora03: 'GWM ORA 03', veh_hatch: 'Hatchback', veh_vocho: 'Vocho', veh_suv: 'SUV', veh_taxi: 'Taxi',
             veh_estacas: 'Camioneta de estacas|Stake-bed truck|平ボディトラック', veh_qrobus: 'QroBús',
             veh_flatbed: 'Tractocamión de plataforma|Flatbed semi|平床トレーラー', veh_tanker: 'Pipa|Tanker|タンクローリー',

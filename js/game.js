@@ -639,6 +639,7 @@
         let nodeLift = new Float32Array(0); // how far the road surface at each junction is raised (bridge decks and their ramps)
         let liftedEdge = new Uint8Array(0); // 1 when an edge is partly or fully raised
         let ndeg = new Uint8Array(0); // number of streets meeting at each junction
+        let junctionOwner, junctionWidth;
         let rqNoBridge = false; // roadQuery ignores bridge decks (asks "what is on the ground here?")
         let eg0 = new Float32Array(0); // ground height at the start / end of each bridge edge
         let eg1 = new Float32Array(0);
@@ -890,8 +891,17 @@
             nodeLift = new Float32Array(nn);
             liftedEdge = new Uint8Array(ne);
             ndeg = new Uint8Array(nn);
+            junctionOwner = new Int32Array(nn).fill(-1);
+            junctionWidth = new Float32Array(nn);
             for (let k = 0; k < ne; k++) {
                 if (eflag[k] & 2 || ecls[k] > 6) continue;
+                for (const n of [ea[k], eb[k]]) {
+                    const half = edgeWidth(k) / 2;
+                    if (half > junctionWidth[n] || junctionOwner[n] < 0) {
+                        junctionWidth[n] = half;
+                        junctionOwner[n] = k;
+                    }
+                }
                 ndeg[ea[k]] = Math.min(255, ndeg[ea[k]] + 1);
                 ndeg[eb[k]] = Math.min(255, ndeg[eb[k]] + 1);
             }
@@ -1016,14 +1026,18 @@
                 };
                 const r = dirOf(minK);
                 const rl = Math.hypot(r[0], r[1]) || 1;
-                const sig = { n, officer: ((n * 2654435761) >>> 0) % 4 === 0, x: NXs[n], z: NZs[n], off: (n * 37) % 44, g: new Map(), dirs: [], hw: edgeWidth(minK) / 2 };
+                const sig = { n, officer: ((n * 2654435761) >>> 0) % 4 === 0, x: NXs[n], z: NZs[n], off: (n * 37) % 44, g: new Map(), dirs: [], hw: junctionWidth[n] };
                 for (const k of list) {
+                    // The short link between two halves of a divided junction is inside the intersection.
+                    const other = ea[k] === n ? eb[k] : ea[k];
+                    if (ndeg[other] >= 3 && elen[k] < sig.hw + junctionWidth[other] + 11) continue;
                     const d = dirOf(k);
                     const l = Math.hypot(d[0], d[1]) || 1;
                     const cos = (d[0] * r[0] + d[1] * r[1]) / (l * rl);
                     sig.g.set(k, Math.abs(cos) >= 0.7071 ? 0 : 1);
                     sig.dirs.push({ k, dx: d[0] / l, dz: d[1] / l, hw: edgeWidth(k) / 2 });
                 }
+                if (!sig.dirs.length) continue;
                 sigMap.set(n, sig);
                 const ck = cellKey(Math.floor(sig.x / CELL), Math.floor(sig.z / CELL));
                 let ca = sigCell.get(ck);
@@ -1632,6 +1646,7 @@
         const deckWalkMat = new THREE.MeshStandardMaterial({ color: '#2a3342', roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 1 });
         window.applyQroSurfaces?.(THREE, renderer, groundMat, roadMat, deckMat);
         const edgeMat = new THREE.MeshStandardMaterial({ color: '#8e98a6', emissive: '#8e98a6', emissiveIntensity: 0.12, roughness: 0.9, side: THREE.DoubleSide });
+        const deckPaintMat = edgeMat.clone();
         let deckFade = 1;
         const dashMat = new THREE.MeshStandardMaterial({
             color: '#d9d6a8',
@@ -1734,7 +1749,7 @@
         }
         // a band along one road segment between lateral offsets o0..o1, draped over the terrain
         // (k, s0, s1: when the segment belongs to a bridge edge, s is the distance along it and the band rides the deck)
-        function band(a, x0, z0, x1, z1, o0, o1, yo, k = -1, s0 = 0, s1 = 0) {
+        function band(a, x0, z0, x1, z1, o0, o1, yo, k = -1, s0 = 0, s1 = 0, pavement = null) {
             const dx = x1 - x0;
             const dz = z1 - z0;
             const l = Math.hypot(dx, dz) || 1;
@@ -1744,7 +1759,8 @@
             const pt = (x, z, o, s) => {
                 const px = x + nx * o;
                 const pz = z + nz * o;
-                return [px, (raised ? edgeY(k, s, px, pz) : terrainY(px, pz)) + yo, pz];
+                const grade = pavement ? pavement(s, o) : raised ? edgeY(k, s, px, pz) : terrainY(px, pz);
+                return [px, grade + yo, pz];
             };
             flatQuad(a, pt(x0, z0, o0, s0), pt(x0, z0, o1, s0), pt(x1, z1, o1, s1), pt(x1, z1, o0, s1));
         }
@@ -1869,6 +1885,7 @@
             const edges = accNew();
             const deckRoad = accNew();
             const deckWalk = accNew();
+            const deckPaint = accNew();
             const arrows = accNew();
             const lamps = [];
             const signs = [];
@@ -1878,15 +1895,7 @@
             const caps = accNew();
             const segs = segChunk.get(key) || [];
             const infill = [];
-            const jn = new Map(); // junctions in this chunk, to round off the corners
-            const noteJunction = (n, hw, y) => {
-                const e = jn.get(n);
-                if (!e) jn.set(n, { hw, y });
-                else {
-                    e.hw = Math.max(e.hw, hw);
-                    e.y = Math.max(e.y, y);
-                }
-            };
+            const jn = new Map();
             for (let i = 0; i < segs.length; i += 2) {
                 const k = segs[i];
                 if (eflag[k] & 2) continue;
@@ -1909,8 +1918,35 @@
                 const RA = onDeck ? deckRoad : roads;
                 const WA = onDeck ? deckWalk : walks;
                 const nseg0 = p.length / 2 - 1;
-                if (!onDeck && ndeg[ea[k]] >= 3 && j === 0) noteJunction(ea[k], hw, yRoad);
-                if (!onDeck && ndeg[eb[k]] >= 3 && j === nseg0 - 1) noteJunction(eb[k], hw, yRoad);
+                for (const [node, atEnd] of [[ea[k], j === 0], [eb[k], j === nseg0 - 1]]) {
+                    if (atEnd && ndeg[node] >= 2 && junctionOwner[node] === k) jn.set(node, k);
+                }
+                // Fill the exterior wedge between two segments of a curved road.
+                if (j > 0) {
+                    const before = Math.atan2(az - p[j * 2 - 1], ax - p[j * 2 - 2]);
+                    const after = Math.atan2(bz - az, bx - ax);
+                    const turn = Math.atan2(Math.sin(after - before), Math.cos(after - before));
+                    if (Math.abs(turn) > 0.035) {
+                        const angle = before - Math.sign(turn) * Math.PI / 2;
+                        const count = Math.ceil(Math.abs(turn) / 0.32);
+                        const vertex = (a) => {
+                            const x = ax + hw * Math.cos(a), z = az + hw * Math.sin(a);
+                            return [x, edgeY(k, cum0, x, z) + yRoad, z];
+                        };
+                        for (let i = 0; i < count; i++) {
+                            const v0 = vertex(angle + turn * i / count), v1 = vertex(angle + turn * (i + 1) / count);
+                            RA.p.push(ax, edgeY(k, cum0, ax, az) + yRoad, az, ...(turn > 0 ? v1 : v0), ...(turn > 0 ? v0 : v1));
+                            RA.n.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                        }
+                    }
+                }
+                const trimStart = ndeg[ea[k]] >= 3 ? junctionWidth[ea[k]] + 0.35 : 0;
+                const trimEnd = elen[k] - (ndeg[eb[k]] >= 3 ? junctionWidth[eb[k]] + 0.35 : 0);
+                const zebraStations = [];
+                if (sigMap.get(ea[k])?.g.has(k)) zebraStations.push(junctionWidth[ea[k]] + 3.3);
+                if (sigMap.get(eb[k])?.g.has(k)) zebraStations.push(elen[k] - junctionWidth[eb[k]] - 3.3);
+                const paintStart = trimStart + (sigMap.get(ea[k])?.g.has(k) ? 5.2 : 0);
+                const paintEnd = trimEnd - (sigMap.get(eb[k])?.g.has(k) ? 5.2 : 0);
                 for (let q = 0; q < pieces; q++) {
                     const t0 = q / pieces;
                     const t1 = (q + 1) / pieces;
@@ -1926,16 +1962,29 @@
                     const uz = (pz1 - pz0) / Lq;
                     const nxx = -uz;
                     const nzz = ux;
+                    const first = RA.p.length;
                     band(RA, px0, pz0, px1, pz1, -hw, hw, yRoad, k, s0, s1);
+                    // Match the two rendered asphalt triangles exactly, even across a sloping intersection.
+                    const pavement = (station, offset) => {
+                        const t = (station - s0) / (s1 - s0), v = (offset + hw) / (2 * hw);
+                        const A = RA.p[first + 1], B = RA.p[first + 4], C = RA.p[first + 7], D = RA.p[first + 16];
+                        return (v >= t ? A * (1 - v) + B * (v - t) + C * t : A * (1 - t) + C * v + D * (t - v)) - yRoad;
+                    };
+                    // Clip verges and lane paint at the mouths of connected streets.
+                    // An unrelated road overhead has different endpoint nodes.
+                    const start = Math.max(s0, trimStart), end = Math.min(s1, trimEnd);
+                    const approachBand = (target, o0, o1, height, from = start, to = end) => {
+                        if (to <= from) return;
+                        band(target, px0 + ux * (from - s0), pz0 + uz * (from - s0),
+                            px0 + ux * (to - s0), pz0 + uz * (to - s0), o0, o1, height, k, from, to, o0 >= -hw && o1 <= hw ? pavement : null);
+                    };
                     if (sw > 0) {
-                        band(WA, px0, pz0, px1, pz1, hw, hw + sw, 0.08, k, s0, s1);
-                        band(WA, px0, pz0, px1, pz1, -hw - sw, -hw, 0.08, k, s0, s1);
+                        approachBand(WA, hw, hw + sw, 0.08);
+                        approachBand(WA, -hw - sw, -hw, 0.08);
                     }
-                    if (!onDeck) {
-                        // painted edge of the carriageway, so streets read clearly against the sidewalk
-                        band(edges, px0, pz0, px1, pz1, -hw, -hw + 0.18, yRoad + 0.03, k, s0, s1);
-                        band(edges, px0, pz0, px1, pz1, hw - 0.18, hw, yRoad + 0.03, k, s0, s1);
-                    }
+                    const outline = onDeck ? deckPaint : edges;
+                    approachBand(outline, -hw, -hw + 0.18, yRoad + 0.03);
+                    approachBand(outline, hw - 0.18, hw, yRoad + 0.03);
                     if (lifted && !onDeck && edgeLiftAt(k, sm) > 0.25) {
                         // sides that close the gap between a ramp and the ground
                         for (const sd of [-1, 1]) {
@@ -1953,6 +2002,20 @@
                     if (onDeck) {
                         // the deck is a slab with a fascia and an underside; between the piers the side walls are arched,
                         // so you can see (and drive) through the openings
+                        // A low parapet marks the outside of the walkable deck; leave connected junctions open.
+                        if (end > start) {
+                            for (const sd of [-1, 1]) {
+                                const outer = sd * (hw + sw), inner = outer - sd * 0.32;
+                                approachBand(WA, Math.min(inner, outer), Math.max(inner, outer), 0.78);
+                                for (const off of [inner, outer]) {
+                                    const xa = px0 + ux * (start - s0) + nxx * off, za = pz0 + uz * (start - s0) + nzz * off;
+                                    const xb = px0 + ux * (end - s0) + nxx * off, zb = pz0 + uz * (end - s0) + nzz * off;
+                                    const ya = edgeY(k, start, xa, za), yb = edgeY(k, end, xb, zb);
+                                    const normal = off === outer ? sd : -sd;
+                                    skirt(WA, xa, za, ya + 0.78, ya + 0.08, xb, zb, yb + 0.78, yb + 0.08, nxx * normal, nzz * normal);
+                                }
+                            }
+                        }
                         const SLAB = 1.0;
                         const SPAN = 20;
                         const RISE = 2.2;
@@ -2013,7 +2076,7 @@
                             }
                         }
                     }
-                    if (!onDeck && eone[k] !== 0 && cls <= 6 && q % 3 === 1) {
+                    if (!onDeck && eone[k] !== 0 && cls <= 6 && q % 3 === 1 && sm - 2.4 >= paintStart && sm + 2.4 <= paintEnd) {
                         // one-way arrow painted on the asphalt, pointing the way traffic must go
                         const ds = eone[k];
                         const aux = ux * ds;
@@ -2036,16 +2099,23 @@
                             }
                         }
                     }
-                    if (!onDeck && (laneCounts?.[k] || cls <= 4) && q % 2 === 0) {
-                        const m0 = 0.25;
-                        const m1 = 0.75;
+                    for (const station of zebraStations) {
+                        const from = Math.max(s0, station - 1.3), to = Math.min(s1, station + 1.3);
+                        if (from >= to) continue;
+                        for (let o = -hw + 0.7; o + 0.55 <= hw - 0.3; o += 1.15) {
+                            approachBand(dashes, o, o + 0.55, yRoad + 0.045, from, to);
+                        }
+                    }
+                    if (laneCounts?.[k] || cls <= 4) {
                         const lanes = laneCounts?.[k] || 2;
-                        for (let lane = 1; lane < lanes; lane++) {
-                            const offset = -hw + 2 * hw * lane / lanes;
-                            band(dashes, px0 + (px1 - px0) * m0, pz0 + (pz1 - pz0) * m0,
-                                px0 + (px1 - px0) * m1, pz0 + (pz1 - pz0) * m1,
-                                offset - 0.08, offset + 0.08, yRoad + 0.03, k,
-                                s0 + (s1 - s0) * m0, s0 + (s1 - s0) * m1);
+                        // Keep the dash phase across bends and chunk boundaries along the same edge.
+                        for (let stripe = Math.floor(s0 / 9) * 9; stripe < s1; stripe += 9) {
+                            const from = Math.max(stripe, s0, paintStart), to = Math.min(stripe + 3, s1, paintEnd);
+                            if (from >= to) continue;
+                            for (let lane = 1; lane < lanes; lane++) {
+                                const offset = -hw + 2 * hw * lane / lanes;
+                                approachBand(onDeck ? deckPaint : dashes, offset - 0.08, offset + 0.08, yRoad + 0.03, from, to);
+                            }
                         }
                     }
                 }
@@ -2093,14 +2163,12 @@
                 }
             }
             // ---- rounded junctions: a disc as wide as the widest street fills the gaps between the squared-off road ends
-            for (const [n, e] of jn) {
-                const jx = NXs[n];
-                const jz = NZs[n];
-                if (jx < x0 - 8 || jx > x0 + CH + 8 || jz < z0 - 8 || jz > z0 + CH + 8) continue;
-                const R = e.hw + 0.2;
-                const lift = nodeLift[n];
-                const y0 = e.y + 0.003;
-                const cy0 = terrainY(jx, jz) + lift + y0;
+            for (const [n, k] of jn) {
+                const jx = NXs[n], jz = NZs[n], R = junctionWidth[n];
+                const target = ebr[k] ? deckRoad : roads;
+                const station = ea[k] === n ? 0 : elen[k];
+                const height = (x, z) => edgeY(k, station, x, z) + 0.12 + (7 - ecls[k]) * 0.012 + 0.005;
+                const cy0 = height(jx, jz);
                 const SEG = 14;
                 for (let i = 0; i < SEG; i++) {
                     const a0 = (i / SEG) * Math.PI * 2;
@@ -2109,27 +2177,8 @@
                     const z1 = jz + Math.sin(a0) * R;
                     const x2 = jx + Math.cos(a1) * R;
                     const z2 = jz + Math.sin(a1) * R;
-                    roads.p.push(jx, cy0, jz, x2, terrainY(x2, z2) + lift + y0, z2, x1, terrainY(x1, z1) + lift + y0, z1);
-                    roads.n.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-                }
-            }
-            // ---- zebra crossings on every approach to a traffic light (the pedestrians use them)
-            for (let ox = 0; ox < CH / CELL; ox++) {
-                for (let oz = 0; oz < CH / CELL; oz++) {
-                    const arr = sigCell.get(cellKey(Math.floor(x0 / CELL) + ox, Math.floor(z0 / CELL) + oz));
-                    if (!arr) continue;
-                    for (const sg of arr) {
-                        for (const dI of sg.dirs) {
-                            if (liftedEdge[dI.k] || ebr[dI.k] > 0) continue;
-                            const hwD = dI.hw;
-                            const yz = 0.12 + (7 - ecls[dI.k]) * 0.012 + 0.025;
-                            const zx0 = sg.x + dI.dx * (hwD + 2.0);
-                            const zz0 = sg.z + dI.dz * (hwD + 2.0);
-                            const zx1 = sg.x + dI.dx * (hwD + 4.6);
-                            const zz1 = sg.z + dI.dz * (hwD + 4.6);
-                            for (let o = -(hwD - 0.7); o + 0.55 <= hwD - 0.3; o += 1.15) band(dashes, zx0, zz0, zx1, zz1, o, o + 0.55, yz);
-                        }
-                    }
+                    target.p.push(jx, cy0, jz, x2, height(x2, z2), z2, x1, height(x1, z1), z1);
+                    target.n.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
                 }
             }
             // ---- OSM buildings (extruded footprints)
@@ -2333,6 +2382,7 @@
             add2(accGeo(edges, false), edgeMat);
             add2(accGeo(deckRoad, false), deckMat);
             add2(accGeo(deckWalk, false), deckWalkMat);
+            add2(accGeo(deckPaint, false), deckPaintMat);
             add2(accGeo(arrows, false), arrowMat);
             for (const [sx, sz, ry, lim] of signs) {
                 if (inKeepOut(sx, sz) || onAsphalt(sx, sz, 0.4)) continue;
@@ -2829,7 +2879,7 @@
         {
             const kinds = [];
             Object.keys(VEH).forEach((t) => {
-                for (let i = 0; i < VEH[t].w; i++) kinds.push(t);
+                for (let i = 0; i < Math.max(VEH[t].w, models?.variantCount(t) || 0); i++) kinds.push(t);
             });
             const rr = mulberry32(2026);
             for (let i = kinds.length - 1; i > 0; i--) {
@@ -2919,12 +2969,12 @@
                     const { sg, dI } = c;
                     h.sig = sg;
                     h.dI = dI;
-                    let x = sg.x + dI.dx * (dI.hw + 2.5) + dI.dz * (dI.hw + 0.8);
-                    let z = sg.z + dI.dz * (dI.hw + 2.5) - dI.dx * (dI.hw + 0.8);
+                    let x = sg.x + dI.dx * (sg.hw + 2.5) + dI.dz * (dI.hw + 0.8);
+                    let z = sg.z + dI.dz * (sg.hw + 2.5) - dI.dx * (dI.hw + 0.8);
                     if (onAsphalt(x, z, 0.4)) {
                         // a crossing street runs through that corner: try a wider corner, or leave the head out
-                        x = sg.x + dI.dx * (dI.hw + 3.5) + dI.dz * (dI.hw + 1.6);
-                        z = sg.z + dI.dz * (dI.hw + 3.5) - dI.dx * (dI.hw + 1.6);
+                        x = sg.x + dI.dx * (sg.hw + 3.5) + dI.dz * (dI.hw + 1.6);
+                        z = sg.z + dI.dz * (sg.hw + 3.5) - dI.dx * (dI.hw + 1.6);
                         if (onAsphalt(x, z, 0.4)) {
                             h.sig = null;
                             h.g.visible = false;
@@ -2955,8 +3005,8 @@
                     const dI = sg.dirs[0];
                     o.sig = sg;
                     o.shown = true;
-                    o.x = sg.x + dI.dx * (dI.hw + 3) - dI.dz * (dI.hw + 1.8);
-                    o.z = sg.z + dI.dz * (dI.hw + 3) + dI.dx * (dI.hw + 1.8);
+                    o.x = sg.x + dI.dx * (sg.hw + 3) - dI.dz * (dI.hw + 1.8);
+                    o.z = sg.z + dI.dz * (sg.hw + 3) + dI.dx * (dI.hw + 1.8);
                     if (onAsphalt(o.x, o.z, 0.4)) {
                         o.sig = null;
                         o.shown = false;
@@ -3003,6 +3053,7 @@
             c.z = tp.z + tx * lane;
             c.fx = tx;
             c.fz = tz;
+            c.lift = liftedEdge[k] ? edgeY(k, c.dir === 0 ? c.u : elen[k] - c.u, c.x, c.z) - terrainY(c.x, c.z) : 0;
         }
         function nextArc(node, fromEdge, type) {
             const opts = [];
@@ -3041,6 +3092,7 @@
             c.mesh.visible = false;
             return false;
         }
+        let nextTrafficSlot = 0;
         function updateTraffic(dt) {
             const on = mode !== 'demo' && !gameOver && MAP.ready;
             const qe = on ? roadQuery(car.x, car.z).edge : -1;
@@ -3051,8 +3103,13 @@
             if (trafficTick <= 0) {
                 trafficTick = 0.25;
                 if (act.length < want) {
-                    const c = traffic.find((o) => !o.active);
-                    if (c) placeTraffic(c);
+                    for (let i = 0; i < traffic.length; i++) {
+                        const c = traffic[nextTrafficSlot];
+                        nextTrafficSlot = (nextTrafficSlot + 1) % traffic.length;
+                        if (c.active) continue;
+                        placeTraffic(c);
+                        break;
+                    }
                 } else if (act.length > want) {
                     let far = null;
                     let fd = -1;
@@ -3079,7 +3136,7 @@
                     const along = dx * c.fx + dz * c.fz;
                     const lat = Math.abs(dx * c.fz - dz * c.fx);
                     const lenGap = (c.len + o.len) / 2 + 0.2;
-                    if (along > 0 && lat < 1.7 && along - lenGap < gap) {
+                    if (along > 0 && lat < 1.7 && along - lenGap < gap && Math.abs(o.lift - c.lift) <= 1.7 + 0.1 * along) {
                         gap = along - lenGap;
                         ov = Math.max(0, o.v * (o.fx * c.fx + o.fz * c.fz));
                     }
@@ -3089,7 +3146,7 @@
                     const dz = car.z - c.z;
                     const along = dx * c.fx + dz * c.fz;
                     const lat = Math.abs(dx * c.fz - dz * c.fx);
-                    if (along > 0 && lat < 2 && along - (c.len + 4.2) / 2 - 0.2 < gap) {
+                    if (along > 0 && lat < 2 && along - (c.len + 4.2) / 2 - 0.2 < gap && Math.abs(refRel - c.lift) <= 1.7 + 0.1 * along) {
                         gap = along - (c.len + 4.2) / 2 - 0.2;
                         ov = Math.max(0, car.v * (Math.cos(car.th) * c.fx - Math.sin(car.th) * c.fz));
                     }
@@ -3099,7 +3156,7 @@
                     const gp = sg ? sg.g.get(c.k) : undefined;
                     if (gp !== undefined) {
                         const stt = sigState(sg, gp);
-                        const toLine = elen[c.k] - c.u - c.len / 2 - (sg.hw + 1.5); // front bumper to the stop line
+                        const toLine = elen[c.k] - c.u - c.len / 2 - (sg.hw + 5.4); // stop before the zebra crossing
                         if (stt !== 0 && toLine > -2 && !(stt === 1 && toLine < (c.v * c.v) / 10)) {
                             if (toLine + 4.5 < gap) {
                                 gap = toLine + 4.5;
@@ -3134,7 +3191,10 @@
                 }
                 trafficPose(c);
                 c.yaw += angDiff(Math.atan2(-c.fz, c.fx), c.yaw) * Math.min(1, dt * 8);
-                if (Math.hypot(c.x - car.x, c.z - car.z) > 260) placeTraffic(c);
+                if (Math.hypot(c.x - car.x, c.z - car.z) > 260) {
+                    c.active = false;
+                    c.mesh.visible = false;
+                }
             }
         }
         // anything slow ahead of the player (used by the autopilot and the traffic-jam impatience)
@@ -3148,7 +3208,7 @@
                 const dz = c.z - car.z;
                 const along = dx * fx + dz * fz;
                 const lat = Math.abs(dx * fz - dz * fx);
-                if (along > 0 && along < r && lat < 2.6 && (!best || along < best.along)) best = { c, along };
+                if (along > 0 && along < r && lat < 2.6 && Math.abs(refRel - c.lift) <= 1.7 + 0.1 * along && (!best || along < best.along)) best = { c, along };
             }
             return best;
         }
@@ -3184,8 +3244,8 @@
             const dx = car.x - c.x;
             const dz = car.z - c.z;
             const d = Math.hypot(dx, dz) || 1;
-            car.x += (dx / d) * 1.2;
-            car.z += (dz / d) * 1.2;
+            const base = taxiSupport();
+            if (base) supportedStep((dx / d) * 0.72, (dz / d) * 0.72, base);
             car.v *= -0.25;
             c.v = 0;
             c.hold = 2.2;
@@ -3228,18 +3288,18 @@
             const fz = -Math.sin(car.th);
             for (const c of traffic) {
                 if (!c.active || Math.hypot(c.x - car.x, c.z - car.z) > 6 + c.len / 2) continue;
-                const half = c.len / 2 - 0.9;
-                const rad = 1.0 + c.wid / 2 + 0.1;
-                for (const a of [-1.2, 1.2]) {
-                    for (let b = -half; b <= half + 0.01; b += Math.max(1.2, half / 3)) {
-                        const ax = car.x + fx * a;
-                        const az = car.z + fz * a;
-                        if (Math.hypot(ax - (c.x + c.fx * b), az - (c.z + c.fz * b)) < rad) {
-                            crash(c);
-                            return;
-                        }
-                    }
-                }
+                const surface = edgeY(c.k, c.dir === 0 ? c.u : elen[c.k] - c.u, c.x, c.z);
+                const base = taxiSupport();
+                if (!base || Math.abs(surface - terrainY(car.x, car.z) - base.rel) > 1.7) continue;
+                const dx = c.x - car.x, dz = c.z - car.z;
+                const cos = Math.abs(fx * c.fx + fz * c.fz), sin = Math.abs(fx * c.fz - fz * c.fx);
+                // The separating axes of the two oriented footprints also work for a long coach or a motorcycle.
+                if (Math.abs(dx * fx + dz * fz) > 2.12 + c.len / 2 * cos + c.wid / 2 * sin ||
+                    Math.abs(dz * fx - dx * fz) > 0.91 + c.len / 2 * sin + c.wid / 2 * cos ||
+                    Math.abs(dx * c.fx + dz * c.fz) > c.len / 2 + 2.12 * cos + 0.91 * sin ||
+                    Math.abs(dz * c.fx - dx * c.fz) > c.wid / 2 + 2.12 * sin + 0.91 * cos) continue;
+                crash(c);
+                return;
             }
         }
         /* ---------- pedestrians: they walk the sidewalks and cross only on zebra crossings, on red; hitting one is a severe penalty ---------- */
@@ -3261,10 +3321,9 @@
                         for (const dI of sg.dirs) {
                             if (liftedEdge[dI.k] || ebr[dI.k] > 0) continue;
                             const hw = dI.hw;
-                            const mx = sg.x + dI.dx * (hw + 3.3);
-                            const mz = sg.z + dI.dz * (hw + 3.3);
-                            const nx = -dI.dz;
-                            const nz = dI.dx;
+                            const s = sg.hw + 3.3;
+                            pointOnEdge(dI.k, ea[dI.k] === sg.n ? s : elen[dI.k] - s);
+                            const mx = tp.x, mz = tp.z, nx = -tp.tz, nz = tp.tx;
                             const e1 = [mx + nx * (hw + 1.4), mz + nz * (hw + 1.4)];
                             const e2 = [mx - nx * (hw + 1.4), mz - nz * (hw + 1.4)];
                             if (roadQuery(e1[0], e1[1]).surf !== 'sidewalk') continue;
@@ -3361,7 +3420,7 @@
             }
         }
         function pedCollide() {
-            if (Math.abs(car.v) < 1.5) return;
+            if (Math.abs(car.v) < 1.5 || (taxiSupport()?.rel || 0) > 1.7) return;
             for (const p of peds) {
                 if (p.hit || Math.hypot(p.x - car.x, p.z - car.z) > 2.6) continue;
                 const fx = Math.cos(car.th);
@@ -4066,31 +4125,84 @@
         }
 
         /* ---------- driving ---------- */
-        const allowed = (x, z) => roadQuery(x, z).surf !== 'off';
-        function move(dist) {
-            if (!allowed(car.x, car.z)) {
-                // pushed off the drivable area (a crash, a corner): put the taxi back on the nearest road
-                const back = snapRoad(car.x, car.z, 60, 7);
-                if (back) {
-                    car.x = back.px;
-                    car.z = back.pz;
-                    car.v *= 0.5;
+        // Remember the actual carriageway under the wheels. A street passing below a deck
+        // can share its map coordinates without sharing a driveable connection.
+        let support = null;
+        function wheelSupport(x, z, previous, margin) {
+            const ground = terrainY(x, z);
+            const level = previous ? previous.rel : refRel;
+            function onSegment(k, j) {
+                const p = epts[k], i = j * 2;
+                const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1];
+                const length = ecum[k][j + 1] - ecum[k][j];
+                if (length < 0.01) return null;
+                const tx = dx / length, tz = dz / length;
+                const along = (x - p[i]) * tx + (z - p[i + 1]) * tz;
+                const u = clamp(along, 0, length);
+                const hw = edgeWidth(k) / 2 - margin;
+                const distance = Math.hypot(x - p[i] - tx * u, z - p[i + 1] - tz * u);
+                if (distance > hw) return null;
+                if (along < 0 && j === 0 && ndeg[ea[k]] <= 1 ||
+                    along > length && i + 4 === p.length && ndeg[eb[k]] <= 1) return null;
+                const rel = liftedEdge[k] ? edgeY(k, ecum[k][j] + u, x, z) - ground : 0;
+                if (Math.abs(rel - level) > 1.35) return null;
+                if (previous && k !== previous.k && Math.max(level, rel) > 0.8) {
+                    const pk = previous.k;
+                    const joins = (n, endDistance) => (n === ea[pk] || n === eb[pk]) && endDistance <= hw + 4;
+                    const station = ecum[k][j] + u;
+                    if (!joins(ea[k], station) && !joins(eb[k], elen[k] - station)) return null;
+                }
+                return { k, j, tx, tz, rel, x, z, distance };
+            }
+            if (previous) {
+                const same = onSegment(previous.k, previous.j);
+                if (same) return same;
+            }
+            let best = null;
+            const r = maxRoadHalfWidth;
+            for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++) {
+                for (let cz = Math.floor((z - r) / CELL); cz <= Math.floor((z + r) / CELL); cz++) {
+                    const arr = cellMap.get(cellKey(cx, cz));
+                    if (!arr) continue;
+                    for (let i = 0; i < arr.length; i += 2) {
+                        if (eflag[arr[i]] & 2) continue;
+                        const hit = onSegment(arr[i], arr[i + 1]);
+                        if (hit && (!best || hit.distance < best.distance)) best = hit;
+                    }
                 }
             }
+            return best;
+        }
+        function taxiSupport() {
+            if (!support || support.x !== car.x || support.z !== car.z) {
+                support = wheelSupport(car.x, car.z, null, 0);
+            }
+            return support;
+        }
+        function supportedStep(dx, dz, base) {
+            const x = car.x + dx, z = car.z + dz;
+            const hit = wheelSupport(x, z, base, 0.89);
+            if (!hit) return false;
+            const fx = Math.cos(car.th) * 1.35, fz = -Math.sin(car.th) * 1.35;
+            if (!wheelSupport(x + fx, z + fz, hit, 0.89) || !wheelSupport(x - fx, z - fz, hit, 0.89)) return false;
+            car.x = x;
+            car.z = z;
+            support = hit;
+            refRel = hit.rel;
+            return true;
+        }
+        function move(dist) {
+            if (!dist) return;
+            const steps = Math.ceil(Math.abs(dist) / 0.85);
+            const dx = Math.cos(car.th) * dist / steps, dz = -Math.sin(car.th) * dist / steps;
             const startX = car.x, startZ = car.z;
-            const nx = car.x + Math.cos(car.th) * dist;
-            const nz = car.z - Math.sin(car.th) * dist;
-            if (allowed(nx, nz)) {
-                car.x = nx;
-                car.z = nz;
-            } else if (allowed(nx, car.z)) {
-                car.x = nx;
-                car.v *= 0.9;
-            } else if (allowed(car.x, nz)) {
-                car.z = nz;
-                car.v *= 0.9;
-            } else {
-                car.v = -car.v * 0.25;
+            for (let i = 0; i < steps; i++) {
+                const base = taxiSupport();
+                if (base && supportedStep(dx, dz, base)) continue;
+                const along = base ? dx * base.tx + dz * base.tz : 0;
+                if (Math.abs(along) > 0.015 && supportedStep(along * base.tx, along * base.tz, base)) car.v *= 0.94;
+                else car.v = 0;
+                break;
             }
             car.odo += Math.sign(dist) * Math.hypot(car.x - startX, car.z - startZ);
         }
@@ -5788,14 +5900,15 @@
 
         /* ---------- scene update ---------- */
         function updateScene() {
-            car.y = surfaceY(car.x, car.z) + 0.2;
+            const contact = taxiSupport();
+            car.y = (contact ? terrainY(car.x, car.z) + contact.rel : surfaceY(car.x, car.z)) + 0.2;
             refRel = car.y - 0.2 - terrainY(car.x, car.z);
             {
                 const target = bridgeAbove(car.x, car.z) ? 0.25 : 1;
                 deckFade += (target - deckFade) * 0.2;
                 if (Math.abs(deckMat.opacity - deckFade) > 0.01) {
-                    deckMat.opacity = deckWalkMat.opacity = deckFade;
-                    deckMat.transparent = deckWalkMat.transparent = deckFade < 0.99;
+                    deckPaintMat.opacity = deckMat.opacity = deckWalkMat.opacity = deckFade;
+                    deckPaintMat.transparent = deckMat.transparent = deckWalkMat.transparent = deckFade < 0.99;
                 }
             }
             updateChunks(1);
@@ -5818,9 +5931,12 @@
             }
             carGroup.position.set(car.x, car.y, car.z);
             carGroup.rotation.order = 'YZX';
+            const axleHeight = (offset) => {
+                const x = car.x + Math.cos(car.th) * offset, z = car.z - Math.sin(car.th) * offset;
+                return terrainY(x, z) + (wheelSupport(x, z, contact, 0)?.rel ?? refRel);
+            };
             carGroup.rotation.z = Math.atan2(
-                surfaceY(car.x + Math.cos(car.th) * 2, car.z - Math.sin(car.th) * 2) -
-                    surfaceY(car.x - Math.cos(car.th) * 2, car.z + Math.sin(car.th) * 2),
+                axleHeight(2) - axleHeight(-2),
                 4,
             );
             carGroup.rotation.y = car.th;

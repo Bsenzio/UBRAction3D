@@ -23,6 +23,33 @@ window.UBR_WARDROBE = {
         return style === 'original' ? character : character + '_' + style;
     },
 };
+window.UBR_ROAD_FLEET = [
+    ['micro', 'car', 3.5, 1.6, 'Microauto urbano|City microcar|シティカー'],
+    ['notchback', 'car', 4.4, 1.69, 'Sedán noventero|1990s sedan|90年代セダン'],
+    ['fastback', 'car', 4.65, 1.84, 'Fastback'],
+    ['wagon', 'car', 4.55, 1.77, 'Vagoneta familiar|Station wagon|ステーションワゴン'],
+    ['coupe', 'car', 4.25, 1.78, 'Cupé deportivo|Sports coupe|スポーツクーペ'],
+    ['clasico', 'car', 4.68, 1.79, 'Sedán clásico|Classic sedan|クラシックセダン'],
+    ['crossover', 'car', 4.12, 1.77, 'Crossover compacto|Compact crossover|小型クロスオーバー'],
+    ['suvlarga', 'pickup', 5.36, 2.04, 'SUV de tres filas|Three-row SUV|3列SUV'],
+    ['monovolumen', 'combi', 4.92, 1.93, 'Miniván familiar|Family minivan|乗用ミニバン'],
+    ['reparto', 'combi', 4.36, 1.84, 'Furgoneta de reparto|Delivery van|配送バン'],
+    ['panelalto', 'combi', 6.05, 2.04, 'Panel de techo alto|High-roof panel van|ハイルーフバン'],
+    ['pasajera', 'combi', 5.48, 1.91, 'Van de pasajeros|Passenger van|乗合バン'],
+    ['troca90', 'pickup', 5.05, 1.94, 'Troca noventera|1990s pickup|90年代ピックアップ'],
+    ['cuatror', 'pickup', 5.38, 2.0, 'Pickup doble cabina 4×4|Crew cab 4×4|ダブルキャブ4WD'],
+    ['dually', 'pickup', 6.2, 2.36, 'Troca doble rodada|Dual-rear-wheel pickup|後輪ダブルピックアップ'],
+    ['pickupmini', 'pickup', 4.47, 1.72, 'Pickup compacta|Compact pickup|小型ピックアップ'],
+    ['cajaseca', 'cargo', 5.8, 2.06, 'Rabón de caja seca|Short box truck|小型箱トラック'],
+    ['redilas', 'cargo', 6.82, 2.31, 'Camión de redilas|Slatted cargo truck|格子荷台トラック'],
+    ['sanjose', 'bus', 11.7, 2.5, 'San José Transportes · 322'],
+    ['utep', 'bus', 10.2, 2.45, 'UTEP · 4259'],
+    ['sanjosevan', 'combi', 5.48, 1.91, 'San José Transportes · van'],
+    ['qrouaq', 'bus', 12, 2.55, 'QroBús · UAQ1'],
+    ['cadereyta', 'bus', 11.7, 2.5, 'Cadereyta · 337'],
+    ['utep4261', 'bus', 10.2, 2.45, 'UTEP · 4261'],
+    ['villaprogreso', 'bus', 11.7, 2.5, 'Villa Progreso · 341'],
+];
 window.createQroModels = function (THREE, loadScript) {
     const files = new Map(Object.entries(window.UBR_MODEL_FILES));
     const cache = new Map();
@@ -197,6 +224,9 @@ window.createQroModels = function (THREE, loadScript) {
         cargo: [['tipper', 8.2, 2.5], ['reefer', 9.0, 2.52], ['cargo', 8.6, 2.5]],
         trailer: [['flatbed', 17.8, 2.55], ['tanker', 16.6, 2.55], ['trailer', 17, 2.6]],
     };
+    fleet.combi = [['combi', 4.9, 1.95]];
+    for (const [id, type, length, width] of window.UBR_ROAD_FLEET) fleet[type].push([id, length, width]);
+    const variantCount = (type) => fleet[type]?.length || 1;
     function vehicleVariant(type, index) {
         const choices = fleet[type];
         return choices && choices[index % choices.length];
@@ -216,5 +246,5 @@ window.createQroModels = function (THREE, loadScript) {
             group.add(stand);
         }).catch((error) => console.warn('UBR could not load ' + name, error.message));
     }
-    return { attach, queue, poseVehicle, posePerson, vehicleVariant, placeStand, streetPeople };
+    return { attach, queue, poseVehicle, posePerson, vehicleVariant, variantCount, placeStand, streetPeople };
 };

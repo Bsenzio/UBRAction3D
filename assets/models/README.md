@@ -108,3 +108,30 @@ Each base used Meshy T2.5 geometry with a 4,600-triangle target, Meshy 7 PBR tex
 | `ped_electrician` | `01a24b2a-8d46-7058-9fcb-161fd5fc23bb` | `01a24b2a-a89d-75f0-8887-7b5daba3852a` | `01a24b2b-332c-71cd-9127-6aabbd59333b` |
 | `ped_violinist` | `01a24b2a-8b1d-709d-9774-ad2a89892b4c` | `01a24b2a-a711-7412-9fc0-ee390db9fdf0` | `01a24b2b-2dc2-715f-8406-426c5844fa37` |
 | `ped_runner` | `01a24b2d-5293-75b7-b272-bf92d85fa060` | `01a24b2d-77c1-7612-8091-5115c461c7c8` | `01a24b2d-e567-75ba-bcdc-4f443174f657` |
+
+## Additional Querétaro traffic and operator paint schemes
+
+Twenty Meshy T2.5 meshes with Meshy 7 PBR textures, at 15 credits each (300 total). Wheels use local pivots and vehicles are scaled in metres. The UTEP yellow bus, blue UAQ1 QroBús, San José Transportes personnel van and green/white Cadereyta 337 use the owner’s four photographs as visual references. Paint schemes and decals were authored locally. The extra five catalog entries reuse the corresponding bus or van geometry. Fleet numbers 322, 4261 and 341 are illustrative.
+
+| Model | Mesh task | Texture task |
+| --- | --- | --- |
+| `veh_sanjose` | `01a24b3d-6a9a-7657-a85b-9f00db67de2e` | `01a24b3d-c2f4-76ad-b152-46494d4577c8` |
+| `veh_utep` | `01a24b3d-6ae9-7050-8f77-63c7395d9254` | `01a24b3d-c2da-7647-a264-3ffe5e2bcfde` |
+| `veh_micro` | `01a24b3d-7025-75d5-9dd0-073e49933b52` | `01a24b3d-cb61-72e7-896e-0a94ea238024` |
+| `veh_notchback` | `01a24b3e-d57f-77f9-aa29-60ad55ccdb9f` | `01a24b3f-2ddf-74ca-ac7a-7a17eb5f88a9` |
+| `veh_fastback` | `01a24b3e-cc1a-719f-8d32-f2511f3d251e` | `01a24b3f-dc29-70fe-aa4e-8fd52aac7801` |
+| `veh_wagon` | `01a24b3e-e268-7705-944b-b82d4a7dc1cc` | `01a24b3f-3e0e-7529-978a-97f0959ab943` |
+| `veh_coupe` | `01a24b3f-f543-7000-bdf2-ac48fc9daf2d` | `01a24b40-47f7-7131-84b2-ad13a7c8e12f` |
+| `veh_clasico` | `01a24b3f-f561-75c8-9f35-2d12f8e1c572` | `01a24b40-4ab2-743c-94ad-325f2284b727` |
+| `veh_crossover` | `01a24b40-8668-7540-a324-05be9d997794` | `01a24b40-e18f-75fb-9957-d0958a4e187f` |
+| `veh_monovolumen` | `01a24b40-f15d-736a-834a-ed1587df7ff6` | `01a24b41-56b3-702e-9d3f-9df967bafae3` |
+| `veh_suvlarga` | `01a24b41-0f7d-7202-a6dc-a32a0265ce52` | `01a24b41-74fc-77ae-918a-59b389f15165` |
+| `veh_reparto` | `01a24b41-a52b-7170-a60e-4043ff883138` | `01a24b41-fc8b-7451-9924-f07d6efdd8bf` |
+| `veh_panelalto` | `01a24b42-9352-77cc-b8e5-691f49b893f8` | `01a24b42-eaec-76d4-b16e-e00e2bcb9366` |
+| `veh_pasajera` | `01a24b42-afe2-77ca-8fa1-ca026df88e62` | `01a24b43-091c-7266-875d-6ec5a758f8be` |
+| `veh_troca90` | `01a24b42-d45e-730f-af9a-68a8e9315c24` | `01a24b43-39f0-769a-af7d-ec43d23222a3` |
+| `veh_cuatror` | `01a24b43-ebcd-70d2-85a4-e260bfe344b2` | `01a24b44-3fa1-73bb-abd2-86e762179a22` |
+| `veh_dually` | `01a24b43-e050-7069-a1c9-c995532712ca` | `01a24b44-3b99-77e5-b0d0-c96b650f16aa` |
+| `veh_pickupmini` | `01a24b44-0862-7387-a9c1-137f671a83b8` | `01a24b44-67fc-72a0-9726-611e4bed83d1` |
+| `veh_cajaseca` | `01a24b45-1b4c-7076-a6bb-63c375e7c89c` | `01a24b45-71cb-7763-befa-cc9b992bd730` |
+| `veh_redilas` | `01a24b45-42e1-7520-a6c4-310db73ca14d` | `01a24b46-50b3-7796-ae20-d960f3f3e148` |
