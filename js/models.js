@@ -1,6 +1,6 @@
 // Only the standalone page loads this file. The build lists the GLBs actually packaged.
 window.createQroModels = function (THREE, loadScript) {
-    const files = new Set(window.UBR_MODEL_FILES);
+    const files = new Map(Object.entries(window.UBR_MODEL_FILES));
     const cache = new Map();
     const base = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
     let loader;
@@ -8,7 +8,7 @@ window.createQroModels = function (THREE, loadScript) {
     function source(name) {
         if (!cache.has(name)) {
             loader ||= loadScript(base + 'loaders/GLTFLoader.js').then(() => new THREE.GLTFLoader());
-            cache.set(name, loader.then((reader) => reader.loadAsync('assets/models/' + name + '.glb')));
+            cache.set(name, loader.then((reader) => reader.loadAsync('assets/models/' + files.get(name))));
         }
         return cache.get(name);
     }
@@ -31,7 +31,7 @@ window.createQroModels = function (THREE, loadScript) {
                 if (m.name === 'body' && color) {
                     used = m.clone();
                     used.color.set(color);
-                } else if (m.name === 'lightbar_red' || m.name === 'lightbar_blue' || m.name === 'taxi_sign') {
+                } else if (m.name === 'lightbar_red' || m.name === 'lightbar_blue') {
                     used = m.clone();
                     state.lamps[m.name] = used;
                 }

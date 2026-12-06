@@ -2443,8 +2443,7 @@
         /* ---------- the ORA taxi ---------- */
         const carGroup = new THREE.Group();
         scene.add(carGroup);
-        const BODY = '#8debdc';
-        const carBody = mat(BODY, { emissive: '#27a090', emissiveIntensity: 0.7 });
+        const carBody = mat('#f2f1ec', { emissive: '#dadbd6', emissiveIntensity: 0.12 });
         const bodyMesh = add(carGroup, new THREE.SphereGeometry(1, 18, 12), carBody, 0, 0.78, 0);
         bodyMesh.scale.set(2.1, 0.58, 0.92);
         const glass = add(
@@ -2456,14 +2455,13 @@
             0,
         );
         glass.scale.set(1.15, 0.5, 0.8);
-        const roof = add(carGroup, new THREE.SphereGeometry(1, 14, 8), carBody, -0.1, 1.66, 0);
+        const roof = add(carGroup, new THREE.SphereGeometry(1, 14, 8), mat('#15171a'), -0.1, 1.66, 0);
         roof.scale.set(1.08, 0.2, 0.76);
         [-0.55, 0.55].forEach((z) => {
             const l = add(carGroup, new THREE.SphereGeometry(0.26, 10, 8), glow('#ffe39a', 1.4), 1.72, 0.86, z);
             l.scale.set(0.55, 1, 1);
-            const t = add(carGroup, new THREE.SphereGeometry(0.16, 8, 6), glow('#ff4d57', 1.1), -1.88, 0.86, z * 0.9);
-            t.scale.set(0.5, 1, 1);
         });
+        box(carGroup, 0.07, 0.055, 1.28, glow('#e43844', 0.9), -1.43, 1.12, 0);
         const wheelPivots = [];
         [
             [1.28, 0.85],
@@ -2475,13 +2473,13 @@
             pivot.position.set(x, 0.38, z);
             const tire = add(pivot, new THREE.CylinderGeometry(0.38, 0.38, 0.26, 14), mat('#14161c'), 0, 0, 0);
             tire.rotation.x = Math.PI / 2;
-            add(pivot, new THREE.BoxGeometry(0.5, 0.08, 0.3), mat('#aeb8c6'), 0, 0, 0);
+            for (let i = 0; i < 3; i++) {
+                const spoke = box(pivot, 0.5, 0.055, 0.28, mat(i === 0 ? '#b8212d' : '#bcc0c1'), 0, 0, 0);
+                spoke.rotation.z = (i * Math.PI) / 3;
+            }
             carGroup.add(pivot);
             wheelPivots.push(pivot);
         });
-        const signFree = glow('#7dffa8', 1.3);
-        const signBusy = glow('#ffb43c', 1.3);
-        const sign = box(carGroup, 0.7, 0.2, 0.28, signFree, -0.1, 1.82, 0);
         add(carGroup, new THREE.SphereGeometry(0.2, 8, 6), glow('#f1d3b8', 0.5), 0.55, 1.35, 0.4);
         const passHead = add(carGroup, new THREE.SphereGeometry(0.2, 8, 6), glow('#ffffff', 0.5), -0.75, 1.35, 0.4);
         passHead.visible = false;
@@ -5718,9 +5716,6 @@
             models?.poseVehicle(carGroup, car.odo / 0.35, mode === 'play' ? car.steer || 0 : 0, false);
             const pulse = Math.sin(t * 4) > 0 ? 1.3 : 0.2;
             blinkers.forEach((b) => (b.emissiveIntensity = pulse));
-            sign.material = pass ? signBusy : signFree;
-            const modelSign = carGroup.userData.modelState?.lamps.taxi_sign;
-            if (modelSign) modelSign.emissive.copy(sign.material.emissive).multiplyScalar(0.55);
             passHead.visible = !!pass;
             if (pass) passHead.material.color.set(pass.color);
             for (const f of fares) {
