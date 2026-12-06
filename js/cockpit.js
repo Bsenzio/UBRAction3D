@@ -90,7 +90,7 @@ window.createOraCockpit = function (THREE, scene, camera, models, hud) {
         root.position.z = -.145;
         const pixels = focal / (.798-root.position.z);
         // On a narrow viewport bring both displays inside the driver's field of view.
-        root.position.x = camera.aspect < 1 ? -.022 : 0;
+        root.position.x = camera.aspect < 1 ? .04 : 0;
         root.position.y = camera.aspect < 1 ? -.06 : .056;
         media.style.setProperty('--panel-x', (width/2+(root.position.x+.172-.147)*pixels)+'px');
         media.style.setProperty('--panel-y', (height/2-(root.position.y-.115+.048)*pixels)+'px');
