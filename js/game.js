@@ -6561,11 +6561,17 @@
         }
         canvas.style.visibility = 'hidden';
 
+        let lastHudMs = -Infinity;
         function render(force) {
             if (!MAP.ready) return;
             if (STANDALONE) {
                 updateScene();
-                if (mode === 'play') updateHud();
+                const now = performance.now();
+                // The dashboard includes two canvases. Refresh it at 15 Hz independently of driving.
+                if (mode === 'play' && (force || now - lastHudMs >= 1000 / 15)) {
+                    updateHud();
+                    lastHudMs = now;
+                }
                 renderer.render(scene, camera);
                 return;
             }
