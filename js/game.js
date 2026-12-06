@@ -5543,12 +5543,21 @@
             'Go online, get requests from the zone you are in, pick riders up at the glowing markers and follow the GPS.</p>';
         document.body.append(titleEl);
         if (models) {
-            const catalogLink = document.createElement('a');
-            catalogLink.href = './catalogo.html';
-            catalogLink.textContent = { es: 'Catálogo 3D', en: '3D catalog', ja: '3Dカタログ' }[gameLang()];
-            catalogLink.style.cssText = 'pointer-events:auto;position:relative;color:#b7ecda;font:600 14px system-ui;padding:.5rem';
-            catalogLink.addEventListener('pointerdown', (event) => event.stopPropagation());
-            titleEl.append(catalogLink);
+            const links = document.createElement('div');
+            links.style.cssText = 'position:relative;display:flex;justify-content:center;flex-wrap:wrap';
+            for (const [href, labels] of [
+                ['./catalogo.html', { es: 'Catálogo 3D', en: '3D catalog', ja: '3Dカタログ' }],
+                ['./fotorealista.html', { es: 'Querétaro fotorrealista', en: 'Photorealistic Querétaro', ja: 'ケレタロの3D実写地図' }],
+            ]) {
+                const link = document.createElement('a');
+                link.href = href;
+                link.textContent = labels[gameLang()];
+                link.style.cssText = 'pointer-events:auto;color:#b7ecda;font:600 14px system-ui;padding:.5rem';
+                link.addEventListener('pointerdown', (event) => event.stopPropagation());
+                link.addEventListener('keydown', (event) => event.stopPropagation());
+                links.append(link);
+            }
+            titleEl.append(links);
         }
         titleEl.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'touch') lastInput = 'touch';

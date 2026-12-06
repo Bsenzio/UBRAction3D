@@ -8,6 +8,8 @@ traffic rules, the pedestrians and the battery of your GWM ORA 03.
 
 [Explore the vehicles, people and taco stands in the 3D catalog](catalogo.html)
 
+[Explore Querétaro with Google Photorealistic 3D Tiles](fotorealista.html). The viewer opens at Los Arcos and streams the area you visit. Use a browser key restricted to the Map Tiles API and the viewer's origin. The key is held in memory for the current visit.
+
 This is the full-3D build of the game that also runs as an ASCII / Doom-style background on the
 [portfolio](https://bsenzio-savinob.com/blog.html). Both share the same engine (`js/game.js`).
 
