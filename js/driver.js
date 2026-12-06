@@ -20,39 +20,23 @@ window.createUbrDriver = function ({ THREE, scene, camera, hud, car, carGroup, m
         parent.append(el);
         return el;
     }
-    const viewBtn = button(tools, label(0) + ' V', changeCamera);
-    const seatBtn = button(tools, label(2) + ' F', changeSeat);
-    button(tools, label(4) + ' E', interact);
+    const viewBtn = button(tools, label(0), changeCamera);
+    const seatBtn = button(tools, label(2), changeSeat);
+    const nearBtn = button(tools, label(4), interact);
     let cockpit = false, actor, walking = false, yaw = 0, stride = 0, moving = false, transition = null;
     let chips = 12, card = 1, result = '';
     const foods = { puesto_pastor: [['Taco al pastor',18],['Agua de jamaica',16]],
         puesto_guisado: [['Taco de guisado',22],['Agua de horchata',18]] };
     function controls() {
         document.documentElement.classList.toggle('ubr-on-foot',walking);
-        seatBtn.textContent = label(walking ? 3 : 2) + ' F';
-        viewBtn.textContent = label(cockpit ? 1 : 0) + ' V';
+        window.ubrActions.button(seatBtn, walking ? 'enter' : 'exit', label(walking ? 3 : 2),'F');
+        window.ubrActions.button(viewBtn, cockpit ? 'chase' : 'wheel', label(cockpit ? 1 : 0),'V');
+        window.ubrActions.button(nearBtn,'nearby',label(4),'E');
         viewBtn.disabled = walking;
         viewBtn.setAttribute('aria-pressed', String(cockpit && !walking));
     }
-    const cabin = new THREE.Group();
-    camera.add(cabin);
     if (!camera.parent) scene.add(camera);
-    const dash = new THREE.MeshStandardMaterial({ color: 0x344449, roughness: .86 });
-    const trim = new THREE.MeshStandardMaterial({ color: 0xafc9bc, roughness: .48 });
-    function part(parent, geometry, material, x, y, z) {
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.set(x,y,z); parent.add(mesh); return mesh;
-    }
-    part(cabin,new THREE.BoxGeometry(2.5,.12,.38),dash,0,-.36,-.79);
-    part(cabin,new THREE.BoxGeometry(2.4,.024,.1),trim,0,-.29,-.70);
-    const wheel = new THREE.Group();
-    wheel.position.set(-.10,-.176,-.80);
-    cabin.add(wheel);
-    part(wheel,new THREE.TorusGeometry(.135,.016,12,48),dash,0,0,0);
-    part(wheel,new THREE.BoxGeometry(.22,.024,.025),trim,0,0,0);
-    part(wheel,new THREE.BoxGeometry(.033,.12,.023),trim,0,-.063,0);
-    part(wheel,new THREE.SphereGeometry(.055,16,10),dash,0,0,.016).scale.set(1,.7,.6);
-    cabin.visible = false;
+    const cabin = window.createOraCockpit(THREE,scene,camera,models,hud);
     function changeCamera() { if (!walking) { cockpit = !cockpit; controls(); } }
     function atDoor(side, offset) {
         return { x: car.x + Math.sin(car.th) * side + Math.cos(car.th) * offset,
@@ -109,11 +93,7 @@ window.createUbrDriver = function ({ THREE, scene, camera, hud, car, carGroup, m
     }
     function pose(playing,time) {
         const first = playing && cockpit && !walking;
-        if (first !== cabin.visible) {
-            cabin.visible = first;
-            camera.near = first ? .08 : .5; camera.updateProjectionMatrix();
-            document.documentElement.classList.toggle('ubr-cockpit',first);
-        }
+        if (first !== cabin.visible) cabin.setVisible(first);
         // Hide exterior geometry only while rendering from the seat. Lights stay on their vehicle.
         if (first || carGroup.userData.wasCockpit) carGroup.traverse(node => {
             if (node.isMesh) node.layers.set(first ? 2 : 0);
@@ -123,7 +103,7 @@ window.createUbrDriver = function ({ THREE, scene, camera, hud, car, carGroup, m
             const eye = atDoor(-.38,.04), slope = carGroup.rotation.z;
             camera.position.set(eye.x,carGroup.position.y + 1.23,eye.z);
             camera.lookAt(eye.x+Math.cos(car.th)*30,camera.position.y+30*Math.tan(slope-.028),eye.z-Math.sin(car.th)*30);
-            wheel.rotation.z = (car.steer || 0)*8;
+            cabin.pose(car.steer || 0,getShift().hour);
         } else if (playing && walking) {
             const p=actor.position;
             p.y=renderedFloor(p.x,p.z,p.y);
@@ -181,6 +161,6 @@ window.createUbrDriver = function ({ THREE, scene, camera, hud, car, carGroup, m
         button(dialog,label(12),()=>dialog.close());
     }
     controls();
-    return { changeCamera, changeSeat, walk, pose, reset, interact, get walking(){return walking;},
+    return { changeCamera, changeSeat, walk, pose, reset, interact, instruments:cabin.instruments, get walking(){return walking;},
         get footPosition(){return walking ? actor.position : null;}, get menuOpen(){return dialog.open;} };
 };

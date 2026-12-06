@@ -72,20 +72,7 @@
             canvas.remove();
             return;
         }
-        const maxRatio = Math.min(devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches ? 1.25 : 1.75);
-        renderer.setPixelRatio(maxRatio);
-        let frameSamples = 0, frameSum = 0;
-        function adjustResolution(frameTime) {
-            frameSamples++;
-            frameSum += Math.min(frameTime, 100);
-            if (frameSamples < 90) return;
-            const average = frameSum / frameSamples;
-            const current = renderer.getPixelRatio();
-            const next = average > 22 ? Math.max(0.65, current - 0.15)
-                : average < 17.4 ? Math.min(maxRatio, current + 0.1) : current;
-            if (Math.abs(next - current) > 0.01) renderer.setPixelRatio(next);
-            frameSamples = frameSum = 0;
-        }
+        renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
         renderer.outputEncoding = THREE.sRGBEncoding;
         const glCanvas = renderer.domElement;
         if (STANDALONE) {
@@ -158,6 +145,7 @@
 
         /* ---------- facades with window textures ---------- */
         function facadeMats(w, h, wall, litP, rng) {
+            if (window.UBR_STANDALONE) return mat(wall);
             const nx = Math.max(2, Math.round(w / 3));
             const nf = Math.max(1, Math.round(h / 3.4));
             const cw = 18;
@@ -1786,6 +1774,7 @@
                     return;
                 }
                 const g = sp.build(rng);
+                facadeAtlas?.cladLandmark(g, /Iglesia|Templo|Casa|Convento|Cerro/i.test(sp.name) ? 1 : /Hospital|Aeropuerto|Antea|Estadio/i.test(sp.name) ? 2 : 0);
                 g.rotation.y = Math.atan2(-nx, -nz);
                 g.position.set(s.px, terrainY(s.px, s.pz), s.pz);
                 // Keep the pickup at the kerb while placing the landmark's ground-level parts on its lot.
@@ -2942,7 +2931,7 @@
                 // small houses get a hip roof, bigger flat roofs get rooftop equipment (like the buildings in 3D city maps)
                 const area = Math.abs(area2) / 2;
                 if (wallStyles) {
-                    const style = b.style ?? (b.h > 19 ? 2 : area > 1200 ? 3 : Math.hypot(b.cx, b.cz) < 1600 && bi % 3 !== 0 ? 1 : 0);
+                    const style = b.style ?? (b.h > 19 ? 2 : area > 1200 ? 3 : Math.hypot(b.cx, b.cz) < 1600 && bi % 3 !== 0 ? 1 : b.id % 4 === 0 ? 5 : 0);
                     while (wallStyles.length < wallStart) wallStyles.push(0);
                     while (wallStyles.length < walls.p.length / 3) wallStyles.push(style);
                 }
@@ -3286,7 +3275,7 @@
             rearLight.position.set(-2.35, 0.72, 0);
             carGroup.add(rearLight);
         }
-        models?.attach(carGroup, 'ora03');
+        const playerModelReady = models?.attach(carGroup, 'ora03');
 
         /* ---------- riders and beacons ---------- */
         const RIDER_COLORS = ['#ff9ecb', '#ffb36b', '#c9a6ff', '#9dffb8'];
@@ -3298,8 +3287,10 @@
         function makeRider(color, role) {
             const g = new THREE.Group();
             g.userData.riderColor = color;
-            add(g, riderBody, glow(color, 0.5), 0, 0.55, 0);
-            add(g, riderHead, glow('#f1d3b8', 0.4), 0, 1.45, 0);
+            if (!models) {
+                add(g, riderBody, glow(color, 0.5), 0, 0.55, 0);
+                add(g, riderHead, glow('#f1d3b8', 0.4), 0, 1.45, 0);
+            }
             scene.add(g);
             const appearance = role === 'officer' ? (officerIndex++ % 2 ? 'traffic_officer' : 'officer')
                 : pedestrianModels[pedestrianIndex++ % pedestrianModels.length];
@@ -3602,7 +3593,7 @@
             kinds.forEach((type, i) => {
                 const pal = VEH_COLORS[type];
                 const color = pal[i % pal.length];
-                const g = buildVehicle(type, color);
+                const g = models ? new THREE.Group() : buildVehicle(type, color);
                 const index = counts[type] || 0;
                 counts[type] = index + 1;
                 const [model, len, wid] = models?.vehicleVariant(type, index) || [type, VEH[type].len, VEH[type].wid];
@@ -6647,9 +6638,11 @@
             elScreenTime.textContent = clk;
             elDashBatt.textContent = `${isCharging ? '⚡' : ''}${Math.round(batt)}%`;
             elDashBatt.classList.toggle('low', batt < 20);
+            driverView?.instruments(kmh,gearNow,elDashBatt.textContent,elDashRange.textContent,speedLim);
             pedalGas.style.setProperty('--p', gasP.toFixed(2));
             pedalBrake.style.setProperty('--p', brkP.toFixed(2));
-            elOnline.innerHTML = `${online ? tr('online') : tr('goOnline')} <kbd>O</kbd>`;
+            if (window.ubrActions) window.ubrActions.button(elOnline,'online',online ? tr('online') : tr('goOnline'),'O');
+            else elOnline.innerHTML = `${online ? tr('online') : tr('goOnline')} <kbd>O</kbd>`;
             elOnline.classList.toggle('on', online);
             elOnline.classList.toggle('call', !online);
             elSafety.textContent = `${'♥'.repeat(Math.max(0, 3 - strikes))}${'♡'.repeat(Math.min(3, strikes))}  ★${driverRating.toFixed(2)}  ${isCharging ? '⚡' : '🔋'}${Math.round(batt)}%${isCharging ? ' ' + tr('charging') : ''}`;
@@ -6692,7 +6685,8 @@
             }
             if (hintKey !== lastInput) {
                 hintKey = lastInput;
-                elHint.innerHTML = HINTS[lastInput] || HINTS.kbd;
+                const hints = HINTS[lastInput] || HINTS.kbd;
+                elHint.innerHTML = window.ubrActions ? window.ubrActions.hints(hints,lastInput) : hints;
             }
             if (offer) elOfferBar.style.width = `${clamp(offer.left / offer.total, 0, 1) * 100}%`;
             drawMap();
@@ -7764,8 +7758,7 @@
         const frameMs = () => (STANDALONE ? 1000 / 60 : mode === 'play' ? 1000 / 24 : innerWidth < 700 ? 1000 / 10 : 1000 / 15);
         function frame(now) {
             raf = requestAnimationFrame(frame);
-            if (now - last + 0.8 < frameMs()) return;
-            adjustResolution(now - last);
+            if (now - last < frameMs()) return;
             const dt = Math.min(0.1, (now - last) / 1000);
             last = now;
             update(dt);
@@ -7827,6 +7820,19 @@
             set('.ubr-mapbtn', `${tr('map')} <kbd>M</kbd>`);
             set('.ubr-decline', `${tr('decline')} <kbd>X</kbd>`);
             set('.ubr-accept', `${tr('accept')} <kbd>Enter</kbd>`);
+            if (window.ubrActions) {
+                for (const [selector,id,key] of [['.ubr-mapbtn','map','M'],['.ubr-accept','accept','Enter'],['.ubr-decline','decline','X']]) {
+                    window.ubrActions.button($(selector),id,tr(id),key);
+                }
+                for (const id of ['gas','brake']) {
+                    window.ubrActions.button($('.ubr-pedal.'+id),id,tr(id==='gas' ? 'touchGas' : 'touchBrake').replace(/<[^>]+>/g,' '),id==='gas' ? 'W' : 'S');
+                }
+                for (const el of touchEl.querySelectorAll('[data-k]')) {
+                    const id=el.dataset.k;
+                    const name=tr('touch'+id[0].toUpperCase()+id.slice(1)).replace(/<[^>]+>/g,' ');
+                    window.ubrActions.button(el,id,name);
+                }
+            }
             set('.ubr-cam-title', tr('camHead'));
             set('.ubr-press .k', tr('press'), titleEl);
             set('.ubr-press .t', tr('tap'), titleEl);
@@ -7845,6 +7851,7 @@
         });
         loadMapData()
             .then(async () => {
+                await playerModelReady;
                 placeSpots();
                 const S0 = startingSpot;
                 const [t0x, t0z] = bTileOfChunk(Math.floor(S0.parkX / CH), Math.floor(S0.parkZ / CH));

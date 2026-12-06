@@ -320,6 +320,7 @@ window.createQroSky = function (THREE, scene) {
     new THREE.TextureLoader().load('assets/map/day-sky.webp', (texture) => {
         texture.wrapS = THREE.RepeatWrapping;
         uniforms.panorama.value = texture;
+        scene.userData.prepareReflections?.(texture);
         uniforms.ready.value = 1;
     });
     const twilightColor = new THREE.Color(0xdba990),
@@ -400,7 +401,7 @@ window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, 
                       ? 3
                       : Math.hypot(b.cx, b.cz) < 1600 && b.id % 3 !== 0
                         ? 1
-                        : 0);
+                        : b.id % 4 === 0 ? 5 : 0);
             const roof = THREE.ShapeUtils.triangulateShape(ring, []);
             for (const face of roof)
                 for (const i of face.reverse()) {

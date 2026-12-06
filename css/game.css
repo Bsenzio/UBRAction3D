@@ -6,7 +6,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #050a14; col
 .ubr-street-dialog { background: #101d29; color: #e5f0ee; border: 1px solid #63958f; border-radius: 12px; max-width: min(28rem, 84vw); pointer-events: auto; }
 .ubr-street-dialog::backdrop { background: #081019b8; }
 .ubr-street-dialog button { margin: .2rem; }
-html.ubr-cockpit .ubr-dash { transform: translateX(-50%) scale(.68); transform-origin: center bottom; }
 html.ubr-on-foot .ubr-dash, html.ubr-on-foot .ubr-cams, html.ubr-cockpit .ubr-cams { display: none; }
 @media(max-width: 780px) { .ubr-driver-tools { top: auto; bottom: 5px; } html.ascii-touch .ubr-driver-tools { bottom: auto; top: 24%; left: auto; right: 4px; transform: none; flex-direction: column; } }
 canvas.ascii-city { display: none !important; }
@@ -1423,4 +1422,40 @@ html.ascii-touch .ubr-modes {
 .ubr-swap:hover {
     background: #8debdc;
     color: #081521;
+}
+/* Keep controls focusable and labelled when their visible faces are pictograms. */
+.ubr-action-icon { width:21px; height:21px; display:inline-block; vertical-align:middle; pointer-events:none; }
+.ubr-driver-tools button { width:42px; height:40px; display:grid; place-items:center; }
+.ubr-driver-tools button:focus-visible, .ubr-hud button:focus-visible { outline:2px solid #63ffe0; outline-offset:2px; }
+.ubr-hint .ubr-action-icon { width:15px; height:15px; color:#98f2e2; }
+.ubr-phone-btns button[data-action-icon] { min-width:46px; min-height:36px; }
+html.ubr-cockpit .ubr-dash {
+    display:contents; pointer-events:none;
+}
+html.ubr-cockpit .ubr-cluster, html.ubr-cockpit .ubr-screen {
+    position:fixed; left:var(--panel-x); top:var(--panel-y); right:auto; bottom:auto; z-index:2;
+    width:300px; height:98px; min-width:0; min-height:0; max-height:none; box-sizing:border-box;
+    transform:scale(var(--panel-scale)); transform-origin:0 0; border-radius:5px; border:0;
+    margin:0; padding:7px 10px; overflow:hidden; background:linear-gradient(115deg,#142536,#071019 62%,#11222f);
+}
+html.ubr-cockpit .ubr-cluster { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+html.ubr-cockpit .ubr-screen { display:grid; grid-template-columns:1fr auto; grid-template-rows:14px 28px 30px; gap:4px; pointer-events:auto; }
+html.ubr-cockpit .ubr-screen-head, html.ubr-cockpit .ubr-radiobtn { grid-column:1 / -1; }
+html.ubr-cockpit .ubr-screen-head { font:650 12px/1 system-ui; }
+html.ubr-cockpit .ubr-screen .ubr-radiobtn { text-align:left; justify-content:start; padding:3px 6px; font:650 16px/1.1 system-ui; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border:0; }
+html.ubr-cockpit .ubr-screen .ubr-mbtn { width:32px; height:26px; padding:0; }
+html.ubr-cockpit .ubr-screen .ubr-rvol { min-width:25px; width:65px; }
+html.ubr-cockpit .ubr-screen-apps { align-self:center; }
+html.ubr-cockpit .ubr-hint { display:none; }
+html.ubr-cockpit .ubr-dash>.ubr-pedal {
+    display:grid; place-items:center; position:fixed; bottom:12px; right:12px; width:38px;
+    height:40px; min-height:0; border-radius:9px; opacity:.83; pointer-events:auto;
+}
+html.ubr-cockpit .ubr-dash>.ubr-pedal.brake { right:56px; }
+html.ascii-touch.ubr-cockpit .ubr-dash>.ubr-pedal { display:none; }
+html.ascii-touch.ubr-cockpit .ubr-touch { z-index:10; }
+@media(max-width:700px) {
+    .ubr-driver-tools { top:4px; bottom:auto; }
+    html.ubr-cockpit .ubr-phone { transform:scale(.68); transform-origin:top right; }
+    html.ubr-cockpit .ubr-mapwrap { max-height:20vh; }
 }
