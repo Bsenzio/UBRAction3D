@@ -114,6 +114,78 @@ window.createQroModels = function (THREE, loadScript) {
             attach(group, request.name, request.color);
         }
     }
+    const lensGeometry = new THREE.SphereGeometry(1, 12, 8);
+    function vehicleFittings(model, state, key) {
+        model.updateMatrixWorld(true);
+        const wheels = state.wheels.map(wheel => {
+            const box = new THREE.Box3().setFromObject(wheel);
+            const center = box.getCenter(new THREE.Vector3());
+            center.y = box.min.y;
+            return center;
+        });
+        for (const [axis, middle, positive, negative, span] of [
+            ['x', 'cx', 'front', 'rear', 'spanX'], ['z', 'cz', 'right', 'left', 'spanZ'],
+        ]) {
+            wheels[middle] = wheels.reduce((sum, w) => sum + w[axis], 0) / (wheels.length || 1);
+            const high = wheels.filter(w => w[axis] > wheels[middle]), low = wheels.filter(w => w[axis] <= wheels[middle]);
+            wheels[positive] = high.length;
+            wheels[negative] = low.length;
+            wheels[span] = high.length && low.length ? high.reduce((sum, w) => sum + w[axis], 0) / high.length
+                - low.reduce((sum, w) => sum + w[axis], 0) / low.length : 0;
+        }
+        state.contacts = wheels;
+        if (key === 'ora03') return;
+        const bounds = new THREE.Box3().setFromObject(model);
+        const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
+        const moto = key === 'veh_moto';
+        const bodies = [];
+        model.traverse(node => { if (node.isMesh && !node.name.startsWith('wheel')) bodies.push(node); });
+        const ray = new THREE.Raycaster();
+        for (const end of [1, -1]) {
+            const front = end > 0, colour = front ? 0xffedca : 0xff1922;
+            const material = new THREE.MeshStandardMaterial({ color: colour, emissive: colour, emissiveIntensity: 0.05, roughness: 0.3 });
+            state.lamps[front ? 'headlamps' : 'taillamps'] = material;
+            for (const side of moto ? [0] : [-1, 1]) {
+                const y = bounds.min.y + Math.min(moto ? 1.02 : 1.12, size.y * (moto ? 0.61 : front ? 0.42 : 0.50));
+                const z = center.z + side * size.z * 0.36;
+                const outside = front ? bounds.max.x : bounds.min.x;
+                ray.set(new THREE.Vector3(outside + end, y, z), new THREE.Vector3(-end, 0, 0));
+                const hit = ray.intersectObjects(bodies, false)[0];
+                const x = hit && Math.abs(outside - hit.point.x) < size.x * 0.23 ? hit.point.x : outside;
+                const lens = new THREE.Mesh(lensGeometry, material);
+                lens.name = front ? 'low_beam' : 'rear_position';
+                lens.position.set(x + end * 0.026, y, z);
+                lens.scale.set(0.063, moto ? 0.09 : 0.075, moto ? 0.09 : Math.min(0.20, size.z * 0.085));
+                model.add(lens);
+            }
+        }
+    }
+    const solePoint = new THREE.Vector3(), inGroup = new THREE.Matrix4();
+    function soleAnchors(model) {
+        model.updateMatrixWorld(true);
+        const anchors = [];
+        model.traverse(mesh => {
+            if (!mesh.isSkinnedMesh) return;
+            const skin = mesh.geometry.attributes.skinIndex;
+            const points = [];
+            for (let i = 0; i < skin.count; i++) {
+                const bone = mesh.skeleton.bones[skin.getX(i)];
+                if (!bone || !/foot|toe/i.test(bone.name)) continue;
+                mesh.boneTransform(i, solePoint).applyMatrix4(mesh.matrixWorld);
+                points.push({ i, x: solePoint.x, y: solePoint.y, z: solePoint.z });
+            }
+            if (!points.length) return;
+            const min = points.reduce((v, p) => Math.min(v, p.y), Infinity);
+            const low = points.filter(p => p.y < min + 0.065);
+            const buckets = new Map();
+            for (const p of low) {
+                const id = Math.floor(p.x / 0.07) + ',' + Math.floor(p.z / 0.09);
+                if (!buckets.has(id) || buckets.get(id).y > p.y) buckets.set(id, p);
+            }
+            anchors.push({ mesh, indices: Array.from(buckets.values(), p => p.i) });
+        });
+        return anchors;
+    }
     async function attach(group, key, color) {
         const person = people[key];
         const name = person ? person[0] : key;
@@ -154,7 +226,7 @@ window.createQroModels = function (THREE, loadScript) {
                 } else if (m.name === 'body' && color) {
                     used = m.clone();
                     used.color.set(color);
-                } else if (['lightbar_red', 'lightbar_blue', 'taillamps', 'reverselamps'].includes(m.name)) {
+                } else if (['lightbar_red', 'lightbar_blue', 'headlamps', 'taillamps', 'reverselamps'].includes(m.name)) {
                     used = m.clone();
                     state.lamps[m.name] = used;
                 }
@@ -169,7 +241,10 @@ window.createQroModels = function (THREE, loadScript) {
                         ? node.material.map(instanceMaterial) : instanceMaterial(node.material);
                 }
             });
+            if (key === 'ora03' || key.startsWith('veh_')) vehicleFittings(model, state, key);
             if (person && gltf.animations.length) {
+                state.model = model;
+                state.soles = soleAnchors(model);
                 const mixer = new THREE.AnimationMixer(model);
                 state.clips = {};
                 for (const clip of gltf.animations) state.clips[clip.name.toLowerCase()] = mixer.clipAction(clip);
@@ -183,6 +258,10 @@ window.createQroModels = function (THREE, loadScript) {
             }
             group.addEventListener('removed', function releaseMaterials() {
                 group.removeEventListener('removed', releaseMaterials);
+                if (key.startsWith('veh_')) {
+                    state.lamps.headlamps.dispose();
+                    state.lamps.taillamps.dispose();
+                }
                 materials.forEach((used, original) => { if (used !== original) used.dispose(); });
             });
             original.forEach((o) => group.remove(o));
@@ -192,7 +271,7 @@ window.createQroModels = function (THREE, loadScript) {
             console.warn('UBR could not load ' + name, error.message);
         }
     }
-    function poseVehicle(group, spin, steer, pulse) {
+    function poseVehicle(group, spin, steer, pulse, night = 0, braking = false) {
         activate(group);
         const state = group.userData.modelState;
         if (!state) return;
@@ -201,6 +280,8 @@ window.createQroModels = function (THREE, loadScript) {
             wheel.rotation.z = -spin;
             if (wheel.name.startsWith('wheel_F')) wheel.rotation.y = steer;
         }
+        if (state.lamps.headlamps) state.lamps.headlamps.emissiveIntensity = 0.08 + 3.4 * night;
+        if (state.lamps.taillamps) state.lamps.taillamps.emissiveIntensity = braking ? 4.5 : 0.08 + 2.6 * night;
         if (state.lamps.lightbar_red) state.lamps.lightbar_red.emissiveIntensity = pulse ? 2 : 0.2;
         if (state.lamps.lightbar_blue) state.lamps.lightbar_blue.emissiveIntensity = pulse ? 0.2 : 2;
     }
@@ -215,6 +296,18 @@ window.createQroModels = function (THREE, loadScript) {
             state.active = next;
         }
         state.mixer.setTime(time);
+        if (state.soles.length) {
+            state.model.position.y = 0;
+            group.updateWorldMatrix(true, false);
+            state.model.updateMatrixWorld(true);
+            inGroup.copy(group.matrixWorld).invert();
+            let lowest = Infinity;
+            for (const { mesh, indices } of state.soles) for (const i of indices) {
+                mesh.boneTransform(i, solePoint).applyMatrix4(mesh.matrixWorld).applyMatrix4(inGroup);
+                lowest = Math.min(lowest, solePoint.y);
+            }
+            if (Number.isFinite(lowest)) state.model.position.y = -lowest;
+        }
     }
     // Slot numbers are local to each traffic class, so even the rare silhouettes get a slot.
     const fleet = {

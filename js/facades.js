@@ -95,18 +95,20 @@ window.createQroFacades = function (THREE, material) {
 window.createQroLighting = function (THREE, renderer, scene, sun) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.77;
-    if (matchMedia('(pointer: coarse)').matches) return;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 275 });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.normalBias = 0.08;
+    if (!matchMedia('(pointer: coarse)').matches) {
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(1024, 1024);
+        Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 275 });
+        sun.shadow.camera.updateProjectionMatrix();
+        sun.shadow.normalBias = 0.08;
+    }
     scene.add(sun.target);
     return (car, angle) => {
         const x = Math.round(car.x), z = Math.round(car.z);
         sun.target.position.set(x, car.y, z);
-        sun.position.set(x + 115 * Math.cos(angle), car.y + 40 + 100 * Math.abs(Math.sin(angle)), z - 45);
+        const daylightSide = Math.sin(angle) >= 0 ? 1 : -1;
+        sun.position.set(x + daylightSide * 115 * Math.cos(angle), car.y + 145 * Math.abs(Math.sin(angle)), z - daylightSide * 45);
     };
 };
