@@ -68,6 +68,58 @@ window.applyQroSurfaces = function (THREE, renderer, ground, road, deck) {
 
 // Index the upward-facing triangles of the meshes that are actually drawn.
 // Each streamed chunk owns its entries, including triangles that straddle a chunk boundary.
+// Keep the chase camera on the driver's side of nearby masonry, roofs and decks.
+window.createQroChaseClearance = function (THREE) {
+    const owners = new Map();
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const ray = new THREE.Raycaster(), hits = [];
+    const focus = new THREE.Vector3(), direction = new THREE.Vector3(), right = new THREE.Vector3();
+    const sweep = new THREE.Box3();
+    let arm = Infinity, last = 0;
+    return {
+        add(owner, mesh) {
+            const geometry = mesh.geometry;
+            if (!geometry.boundingBox) geometry.computeBoundingBox();
+            const proxy = new THREE.Mesh(geometry, material);
+            proxy.matrixWorld.copy(mesh.matrixWorld);
+            const bounds = geometry.boundingBox.clone().applyMatrix4(proxy.matrixWorld);
+            if (!owners.has(owner)) owners.set(owner, []);
+            owners.get(owner).push({ proxy, bounds });
+        },
+        remove(owner) { owners.delete(owner); },
+        adjust(camera, car) {
+            focus.set(car.x, car.y + .9, car.z);
+            direction.subVectors(camera.position, focus);
+            const nominal = direction.length();
+            if (!nominal) return;
+            direction.divideScalar(nominal);
+            right.set(-direction.z, 0, direction.x).normalize();
+            // Include the near plane when edging past a pillar at an angle.
+            const halfWidth = camera.near * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
+            sweep.makeEmpty().expandByPoint(focus).expandByPoint(camera.position).expandByScalar(halfWidth);
+            let clear = nominal;
+            for (const objects of owners.values()) {
+                for (const { proxy, bounds } of objects) {
+                    if (!sweep.intersectsBox(bounds)) continue;
+                    for (const offset of [0, -halfWidth, halfWidth]) {
+                        ray.ray.origin.copy(focus).addScaledVector(right, offset);
+                        ray.ray.direction.copy(direction);
+                        ray.far = clear + camera.near;
+                        if (!ray.ray.intersectsBox(bounds)) continue;
+                        hits.length = 0;
+                        proxy.raycast(ray, hits);
+                        for (const hit of hits) clear = Math.min(clear, Math.max(.05, hit.distance - camera.near));
+                    }
+                }
+            }
+            const now = performance.now();
+            arm = Math.min(clear, arm + Math.min(100, now-last) * .015);
+            last = now;
+            camera.position.copy(focus).addScaledVector(direction, arm);
+        },
+    };
+};
+
 window.createQroFloor = function () {
     const cells = new Map();
     const key = (x, z) => (x + 65536) * 131072 + z + 65536;

@@ -161,6 +161,6 @@ window.createUbrDriver = function ({ THREE, scene, camera, hud, car, carGroup, m
         button(dialog,label(12),()=>dialog.close());
     }
     controls();
-    return { changeCamera, changeSeat, walk, pose, reset, interact, instruments:cabin.instruments, get walking(){return walking;},
+    return { changeCamera, changeSeat, walk, pose, reset, interact, instruments:cabin.instruments, get walking(){return walking;}, get firstPerson(){return cockpit && !walking;},
         get footPosition(){return walking ? actor.position : null;}, get menuOpen(){return dialog.open;} };
 };

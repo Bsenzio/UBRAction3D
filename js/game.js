@@ -56,6 +56,7 @@
 
     function init(THREE) {
         const floorMesh = window.createQroFloor?.();
+        const chaseClearance = window.createQroChaseClearance?.(THREE);
         const models = window.createQroModels?.(THREE, load);
         let driverView;
         const simulationRandom = mulberry32(20261206);
@@ -637,7 +638,6 @@
         let liftedEdge = new Uint8Array(0); // 1 when an edge is partly or fully raised
         let ndeg = new Uint8Array(0); // number of streets meeting at each junction
         let junctionOwner, junctionWidth, joinHalf, joinWalk;
-        let rqNoBridge = false; // roadQuery ignores bridge decks (asks "what is on the ground here?")
         let eg0 = new Float32Array(0); // ground height at the start / end of each bridge edge
         let eg1 = new Float32Array(0);
         let refRel = 0; // height of the taxi above the ground: picks the deck or the road below at an overpass
@@ -1360,13 +1360,6 @@
             }
             return false;
         }
-        // is there a street on the ground at (x, z), ignoring bridge decks above it?
-        function roadBelow(x, z) {
-            rqNoBridge = true;
-            const q = roadQuery(x, z);
-            rqNoBridge = false;
-            return q.edge >= 0 && q.dist - q.hw < 1;
-        }
         // is a bridge deck passing over (x, z), clearly above the taxi? (the decks turn see-through then)
         function bridgeAbove(x, z) {
             if (!MAP.ready) return false;
@@ -1423,7 +1416,7 @@
             if (MAP.ready) {
                 const cx = Math.floor(x / CELL);
                 const cz = Math.floor(z / CELL);
-                const localCut = trenchSegments.has(cellKey(cx, cz)) && !rqNoBridge;
+                const localCut = trenchSegments.has(cellKey(cx, cz));
                 const queryLevel = localCut && Math.hypot(x - car.x, z - car.z) < 6 ? refRel : 0;
                 for (let ox = -1; ox <= 1; ox++) {
                     for (let oz = -1; oz <= 1; oz++) {
@@ -1432,7 +1425,6 @@
                         for (let i = 0; i < arr.length; i += 2) {
                             const k = arr[i];
                             if (eflag[k] & 2) continue; // tunnels carry no surface
-                            if (rqNoBridge && ebr[k] > 0) continue;
                             const j = arr[i + 1];
                             const p = epts[k];
                             const x0 = p[2 * j];
@@ -1768,6 +1760,10 @@
                     landmark.userData.obstacles = [];
                     scene.add(landmark);
                     models.placeScenery(landmark, sp.model, 0, 0, 0, 0, model => {
+                        model.updateWorldMatrix(true, true);
+                        model.traverse(node => {
+                            if (node.isMesh) chaseClearance?.add(landmark, node);
+                        });
                         for (const pier of model.userData.piers || []) indexObstacle(pier, landmark);
                     });
                     sp.group = landmark;
@@ -2321,9 +2317,9 @@
                 z0 = cz * CELL,
                 x1 = x0 + CELL,
                 z1 = z0 + CELL;
-            function add(p) {
+            function add(p, road = -1) {
                 const b = footprintBounds(p);
-                if (b.x0 <= x1 && b.x1 >= x0 && b.z0 <= z1 && b.z1 >= z0) masks.push({ ...b, p });
+                if (b.x0 <= x1 && b.x1 >= x0 && b.z0 <= z1 && b.z1 >= z0) masks.push({ ...b, p, road });
             }
             const reach = Math.ceil(((maxRoadHalfWidth + 4) * 2) / CELL);
             for (let x = cx - reach; x <= cx + reach; x++)
@@ -2362,7 +2358,7 @@
                         for (let a = 0; a < sections; a++) {
                             const t = a / sections,
                                 u = (a + 1) / sections;
-                            add([...side(t, -1), ...side(t, 1), ...side(u, 1), ...side(u, -1)]);
+                            add([...side(t, -1), ...side(t, 1), ...side(u, 1), ...side(u, -1)], k);
                         }
                         for (const node of [ea[k], eb[k]]) {
                             if (nodes.has(node) || ndeg[node] < 3) continue;
@@ -2374,7 +2370,7 @@
                                     NXs[node] + Math.cos((a * 2 * Math.PI) / 14) * radius,
                                     NZs[node] + Math.sin((a * 2 * Math.PI) / 14) * radius,
                                 );
-                            add(disc);
+                            add(disc, junctionOwner[node]);
                         }
                     }
                 }
@@ -2394,12 +2390,13 @@
             rightOfWayCells.set(id, masks);
             return masks;
         }
-        function occupiesStreet(p) {
+        function occupiesStreet(p, groundOnly = false) {
             const b = footprintBounds(p);
             for (let x = Math.floor(b.x0 / CELL); x <= Math.floor(b.x1 / CELL); x++)
                 for (let z = Math.floor(b.z0 / CELL); z <= Math.floor(b.z1 / CELL); z++) {
                     for (const m of rightOfWayCell(x, z))
-                        if (m.x0 <= b.x1 && m.x1 >= b.x0 && m.z0 <= b.z1 && m.z1 >= b.z0 && intersectsXZ(m.p, p))
+                        if ((!groundOnly || m.road < 0 || !(ebr[m.road] || surfaceDeck[m.road])) &&
+                            m.x0 <= b.x1 && m.x1 >= b.x0 && m.z0 <= b.z1 && m.z1 >= b.z0 && intersectsXZ(m.p, p))
                             return true;
                 }
             return false;
@@ -2687,7 +2684,6 @@
                                 const o = sd * (half - 0.5);
                                 const mx = cxp + nxx * o;
                                 const mz = czp + nzz * o;
-                                if (roadBelow(mx, mz)) continue;
                                 const top = edgeY(k, sp, mx, mz) - SLAB + 0.1;
                                 const bot = terrainY(mx, mz) - 0.4;
                                 if (top - bot < 0.8) continue;
@@ -2699,6 +2695,7 @@
                                     [mx + ux * th + uz * wd, mz + uz * th - ux * wd],
                                     [mx - ux * th + uz * wd, mz - uz * th - ux * wd],
                                 ];
+                                if (occupiesStreet(C4.flat(), true)) continue;
                                 for (let fc = 0; fc < 4; fc++) {
                                     const A = C4[fc];
                                     const B = C4[(fc + 1) % 4];
@@ -3023,7 +3020,11 @@
                 if (models) indexObstacle(corners,grp);
             }
             const add2 = (geo, material) => {
-                if (geo) grp.add(new THREE.Mesh(geo, material));
+                if (!geo) return;
+                const mesh = new THREE.Mesh(geo, material);
+                grp.add(mesh);
+                if (material === concreteMat || material === deckMat || material === bldWallMat || material === bldRoofMat)
+                    chaseClearance?.add(grp, mesh);
             };
             const addFloor = (surface, material) => {
                 const geometry = accGeo(surface, false);
@@ -3108,6 +3109,7 @@
             if (!g) return;
             staleChunks.delete(key);
             streetscape?.release(g);
+            chaseClearance?.remove(g);
             floorMesh?.remove(g.userData.floorEntries);
             for (const [cell, points] of g.userData.obstacles) {
                 const entries = pedestrianObstacles.get(cell);
@@ -6870,6 +6872,7 @@
             const fz = -Math.sin(camTh);
             const sway = mode === 'play' ? 0 : Math.sin(t * 0.07) * 6;
             camera.position.set(car.x - fx * 13 - fz * sway, car.y + 4.1, car.z - fz * 13 + fx * sway);
+            if (!driverView?.firstPerson && !driverView?.walking) chaseClearance?.adjust(camera, car);
             camera.lookAt(car.x + fx * 2.4, car.y + 0.6, car.z + fz * 2.4);
             driverView?.pose(mode === 'play', t);
             sky.position.set(camera.position.x, car.y, camera.position.z);
