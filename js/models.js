@@ -59,6 +59,7 @@ window.createQroModels = function (THREE, loadScript) {
         vendor: ['ped_man', 'vendor', 1.13, 0.96],
         elder: ['ped_man', 'elder', 1.02, 0.93],
         driver: ['ped_man', 'driver', 1.18, 1.02],
+        ubraction: ['ubr_driver', null, 1.95, 1.95],
         neighbour: ['ped_woman', null, 1, 1],
         office: ['ped_woman', 'office', 0.86, 1.06],
         market: ['ped_woman', 'market', 1.08, 0.95],

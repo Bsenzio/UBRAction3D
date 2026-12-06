@@ -33,6 +33,7 @@
             veh_trailer: 'Tráiler de caja|Box trailer|箱型トレーラー', veh_moto: 'Motocicleta|Motorcycle|バイク', veh_police: 'LaTira QRO S.A.',
         }],
         ['Personas|People|人物', {
+            ubraction: 'UBR Action',
             taquero: 'Taquero|Taco cook|タコス職人', baker: 'Panadero|Baker|パン職人', barista: 'Barista|Barista|バリスタ',
             mechanic: 'Mecánica|Mechanic|整備士', gardener: 'Jardinera|Gardener|庭師', courier: 'Repartidora|Courier|配達員',
             nurse: 'Enfermera|Nurse|看護師', teacher: 'Maestra|Teacher|教師', builder: 'Albañil|Builder|建設作業員', graduate: 'Universitario|College student|大学生',

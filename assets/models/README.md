@@ -135,3 +135,7 @@ Twenty Meshy T2.5 meshes with Meshy 7 PBR textures, at 15 credits each (300 tota
 | `veh_pickupmini` | `01a24b44-0862-7387-a9c1-137f671a83b8` | `01a24b44-67fc-72a0-9726-611e4bed83d1` |
 | `veh_cajaseca` | `01a24b45-1b4c-7076-a6bb-63c375e7c89c` | `01a24b45-71cb-7763-befa-cc9b992bd730` |
 | `veh_redilas` | `01a24b45-42e1-7520-a6c4-310db73ca14d` | `01a24b46-50b3-7796-ae20-d960f3f3e148` |
+
+## Playable UBR Action driver
+
+`ubr_driver.glb` uses the owner's original `assets/glb/blogs_avatar.glb` mesh and texture, with a fitted patch made from `assets/images/ubr-action-logo.png`, a skeleton and idle/walk animations. The generation source is `tools/ubr3d/rig_driver.py`.

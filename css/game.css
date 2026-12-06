@@ -1,8 +1,16 @@
 /* UBR Action 3D: the game's HUD and screens, extracted from the portfolio stylesheet */
 html, body { margin: 0; height: 100%; overflow: hidden; background: #050a14; color: #dce9f6; font-family: 'DM Sans', system-ui, sans-serif; }
 .ubr3d-gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-html.ubr-driving, html.ubr-driving body { background: transparent; }
+html.ubr-driving, html.ubr-driving body { color-scheme: dark; background: transparent; }
 html.ubr-driving .ubr-mapwrap { display: none; }
+.ubr-driver-tools { position: absolute; top: 2px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; pointer-events: auto; }
+.ubr-driver-tools button, .ubr-street-dialog button { cursor: pointer; padding: .42rem .6rem; border: 1px solid #63958f; background: #101d29; color: #bdece2; border-radius: 6px; font: 600 12px system-ui; }
+.ubr-street-dialog { background: #101d29; color: #e5f0ee; border: 1px solid #63958f; border-radius: 12px; max-width: min(28rem, 84vw); pointer-events: auto; }
+.ubr-street-dialog::backdrop { background: #081019b8; }
+.ubr-street-dialog button { margin: .2rem; }
+html.ubr-cockpit .ubr-dash { transform: translateX(-50%) scale(.68); transform-origin: center bottom; }
+html.ubr-on-foot .ubr-dash, html.ubr-on-foot .ubr-cams, html.ubr-cockpit .ubr-cams { display: none; }
+@media(max-width: 780px) { .ubr-driver-tools { top: auto; bottom: 5px; } html.ascii-touch .ubr-driver-tools { bottom: auto; top: 24%; left: auto; right: 4px; transform: none; flex-direction: column; } }
 canvas.ascii-city { display: none !important; }
 .ubr-modes, .ascii-fs { display: none !important; }
 #boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: 5000; background: #050a14; color: #8debdc; font: 700 13px 'Orbitron', sans-serif; letter-spacing: .3em; }

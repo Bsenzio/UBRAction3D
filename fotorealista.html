@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-pass-service="off">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -48,7 +48,23 @@
         <h1 data-label="title">Querétaro fotorrealista</h1>
         <section id="setup">
             <p data-label="intro">Empieza en Bernardo Quintana y Los Arcos. Explora la ciudad y el estado con el detalle disponible en Google Maps.</p>
-            <form id="connect" autocomplete="off">
+            <label for="shift" data-label="shift">Horario del turno</label>
+            <select id="shift">
+                <option value="" data-label="midday">Mediodía</option>
+                <option value="morning" data-label="morning">Mañana</option>
+                <option value="afternoon" data-label="afternoon">Tarde</option>
+                <option value="evening" data-label="evening">Noche</option>
+            </select>
+            <div id="passes" hidden>
+                <p id="pass-info"></p>
+                <button id="buy" type="button" hidden>PayPal · USD 1.49</button>
+                <button id="redeem" type="button" hidden>Manejar el ORA</button>
+                <form id="admin" hidden><label for="admin-code">Admin</label>
+                    <input type="password" id="admin-code" autocomplete="current-password" required>
+                    <button>Admin</button>
+                </form>
+            </div>
+            <form id="connect" autocomplete="off" hidden>
                 <label for="key" data-label="key">Clave de Map Tiles API</label>
                 <input id="key" type="password" required autocomplete="off" spellcheck="false">
                 <button id="open" type="submit" disabled data-label="open">Abrir mapa 3D</button>

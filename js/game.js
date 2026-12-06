@@ -57,6 +57,7 @@
     function init(THREE) {
         const floorMesh = window.createQroFloor?.();
         const models = window.createQroModels?.(THREE, load);
+        let driverView;
         const simulationRandom = mulberry32(20261206);
         const effectsRandom = mulberry32(3103);
         const ctx = canvas.getContext('2d');
@@ -587,6 +588,7 @@
             },
             { name: 'Parque Bicentenario', lat: 20.73505, lng: -100.45195, w: 40, build: buildPark },
             { name: 'Parque Milenio III', lat: 20.59431, lng: -100.3501, w: 40, build: buildPark },
+            { name: 'Winland · Plaza Constituyentes', lat: 20.550367, lng: -100.423698, w: 36, build: (r) => buildMall(r, 36, '#91564d') },
         ];
         const N = SPOTS.length;
         const startingSpot = SPOTS[window.UBR_LOS_ARCOS ? 0 : 1];
@@ -1788,6 +1790,7 @@
                     if (placed) break;
                 }
                 g.visible=placed;
+                if (window.UBR_DRIVE) g.traverse(node => { if (node.isMesh) node.layers.set(1); });
                 scene.add(g);
                 sp.group = g;
                 if (placed) keepOut.push({ x: g.position.x + nx * 18, z: g.position.z + nz * 18, r: Math.max(sp.w / 2, 18) + 12 });
@@ -2009,33 +2012,37 @@
 
         const chunks = new Map();
         function placeTacoStand(group, segs, x0, z0, lamps, signs, trees, rng) {
-            if (!models || rng() > 0.48) return;
-            for (let i = 0; i < segs.length; i += 2) {
-                const k = segs[i], j = segs[i + 1], pts = epts[k];
-                if (ecls[k] < 3 || ecls[k] > 6 || liftedEdge[k] || eflag[k] & 2 || !WALK_W[ecls[k]]) continue;
-                const ax = pts[j * 2], az = pts[j * 2 + 1];
-                const dx = pts[j * 2 + 2] - ax, dz = pts[j * 2 + 3] - az;
-                const len = Math.hypot(dx, dz);
-                if (len < 12) continue;
-                const tx = dx / len, tz = dz / len;
-                const side = rng() < 0.5 ? -1 : 1;
-                const offset = (edgeWidth(k) / 2 + WALK_W[ecls[k]] + 1.15) * side;
-                const x = ax + dx / 2 - tz * offset, z = az + dz / 2 + tx * offset;
-                if (x < x0 + 3 || x > x0 + CH - 3 || z < z0 + 3 || z > z0 + CH - 3 || inKeepOut(x, z) || onAsphalt(x, z, 2.5)) continue;
-                if (lamps.concat(trees).some(([px, , pz]) => Math.hypot(x - px, z - pz) < 2.4) ||
-                    signs.some(([px, pz]) => Math.hypot(x - px, z - pz) < 2.4)) continue;
-                const corners = [];
-                let clear = true;
-                const y = terrainY(x, z);
-                for (const [u, v] of [[-1.55, -1], [1.55, -1], [1.55, 1], [-1.55, 1], [0, 0], [-1.55, 0], [1.55, 0], [0, -1], [0, 1]]) {
-                    const px = x + tx * u - tz * v, pz = z + tz * u + tx * v;
-                    if (insideBuilding(px, pz) || Math.abs(terrainY(px, pz) - y) > 0.15) clear = false;
-                    if (corners.length < 8) corners.push(px, pz);
+            if (!models) return;
+            const firstSide = rng() < .5 ? -1 : 1;
+            for (const setback of [2.8, 4.8]) for (const side of [firstSide,-firstSide]) {
+                for (let i = 0; i < segs.length; i += 2) {
+                    const k = segs[i], j = segs[i + 1], pts = epts[k];
+                    if (ecls[k] < 2 || ecls[k] > 6 || liftedEdge[k] || eflag[k] & 2 || !WALK_W[ecls[k]]) continue;
+                    const ax = pts[j * 2], az = pts[j * 2 + 1];
+                    const dx = pts[j * 2 + 2] - ax, dz = pts[j * 2 + 3] - az;
+                    const len = Math.hypot(dx, dz);
+                    if (len < 12) continue;
+                    const tx = dx / len, tz = dz / len;
+                    const offset = (edgeWidth(k) / 2 + WALK_W[ecls[k]] + setback) * side;
+                    const x = ax + dx / 2 - tz * offset, z = az + dz / 2 + tx * offset;
+                    if (x < x0 + 3 || x > x0 + CH - 3 || z < z0 + 3 || z > z0 + CH - 3 || inKeepOut(x, z) || onAsphalt(x, z, 2.5)) continue;
+                    if (lamps.concat(trees).some(([px, , pz]) => Math.hypot(x - px, z - pz) < 2.4) ||
+                        signs.some(([px, pz]) => Math.hypot(x - px, z - pz) < 2.4)) continue;
+                    const corners = [];
+                    let clear = true;
+                    const y = terrainY(x, z);
+                    for (const [u, v] of [[-1.55, -1], [1.55, -1], [1.55, 1], [-1.55, 1], [0, 0], [-1.55, 0], [1.55, 0], [0, -1], [0, 1]]) {
+                        const px = x + tx * u - tz * v, pz = z + tz * u + tx * v;
+                        if (insideBuilding(px, pz) || Math.abs(terrainY(px, pz) - y) > 0.15) clear = false;
+                        if (corners.length < 8) corners.push(px, pz);
+                    }
+                    if (!clear || occupiesStreet(corners)) continue;
+                    indexObstacle(corners, group);
+                    const kind = rng() < .5 ? 'puesto_pastor' : 'puesto_guisado';
+                    group.userData.vendor = { x, z, kind };
+                    models.placeStand(group, kind, x, y + .06, z, -Math.atan2(tz, tx));
+                    return;
                 }
-                if (!clear || occupiesStreet(corners)) continue;
-                indexObstacle(corners, group);
-                models.placeStand(group, rng() < .5 ? 'puesto_pastor' : 'puesto_guisado', x, y + .06, z, -Math.atan2(tz, tx));
-                return;
             }
         }
         // Clip each sidewalk and parapet against the asphalt triangles at its own level.
@@ -3061,6 +3068,7 @@
                 grp.add(tr, cr);
             }
             scene.add(grp);
+            if (window.UBR_DRIVE) grp.traverse(node => { if (node.isMesh || node.isLine) node.layers.set(1); });
             placeTacoStand(grp, segs, x0, z0, lamps, signs, trees, rng);
             if (followSun) grp.traverse((mesh) => {
                 if (!mesh.isMesh) return;
@@ -3093,8 +3101,9 @@
         // keep the 3x3 chunks around the car built; unload the far ones
         const distantCity = window.createQroDistantCity?.(THREE, scene, CH, terrainY, roadMat, bldWallMat, bldRoofMat, WALL_COLORS, clearBuilding);
         function updateChunks(budget) {
-            const cx = Math.floor(car.x / CH);
-            const cz = Math.floor(car.z / CH);
+            const focus = driverView?.footPosition || car;
+            const cx = Math.floor(focus.x / CH);
+            const cz = Math.floor(focus.z / CH);
             evictBuildingTiles(cx, cz);
             const need = [];
             for (let dx = -1; dx <= 1; dx++) {
@@ -3261,6 +3270,13 @@
             models?.queue(g, appearance);
             return g;
         }
+        const parcelGeometry = new THREE.BoxGeometry(0.38, 0.36, 0.26);
+        function makeParcel() {
+            const bag = new THREE.Group();
+            add(bag, parcelGeometry, glow('#bc8552', 0.1), 0, 0.18, 0);
+            scene.add(bag);
+            return bag;
+        }
         const beaconGeo = new THREE.CylinderGeometry(0.9, 0.9, 46, 10, 1, true);
         function makeBeacon(color) {
             const m = new THREE.Mesh(
@@ -3315,6 +3331,16 @@
         // driver record
         let strikes = 0; // accidents; 3 = account suspended
         let driverRating = 5;
+        const career = { balance: 0, ratings: [], rating: 5 };
+        try {
+            const saved = JSON.parse(localStorage.getItem('ubr-driver-career') || '{}');
+            if (Number.isSafeInteger(saved.balance) && saved.balance >= 0) career.balance = saved.balance;
+            if (Array.isArray(saved.ratings)) career.ratings = saved.ratings.filter(n => Number.isFinite(n) && n >= 1 && n <= 5).slice(-100);
+            if (career.ratings.length) career.rating = career.ratings.reduce((a, b) => a + b) / career.ratings.length;
+        } catch { /* Play without browser storage. */ }
+        function saveCareer() {
+            try { localStorage.setItem('ubr-driver-career', JSON.stringify(career)); } catch { /* Private browsing. */ }
+        }
         let gameOver = false;
         let walkT = 0;
         let wrongT = 0;
@@ -3880,6 +3906,8 @@
             if (seen) amount = Math.round(amount * 1.5);
             if (seen) pullT = 12;
             stats.earned = Math.max(0, stats.earned - amount);
+            career.balance = Math.max(0, career.balance - amount);
+            saveCareer();
             stats.fines += amount;
             stats.violations++;
             rate(-0.2);
@@ -3895,6 +3923,15 @@
             const dz = car.z - c.z;
             const d = Math.hypot(dx, dz) || 1;
             const base = taxiSupport();
+            const side = -dx*c.fz + dz*c.fx;
+            const sideSpeed = Math.abs(car.v * (fz*c.fx - fx*c.fz));
+            if (Math.abs(side) > c.wid/2 && Math.abs(dx*c.fx+dz*c.fz) < c.len/2 && sideSpeed < 3.5) {
+                const push = Math.sign(side)*Math.min(.4, Math.max(.04, c.wid/2+.92-Math.abs(side)));
+                if (base) supportedStep(-c.fz*push, c.fx*push, base);
+                car.v *= .97;
+                crashCd = .25;
+                return;
+            }
             if (base) supportedStep((dx / d) * 0.72, (dz / d) * 0.72, base);
             car.v *= -0.25;
             c.v = 0;
@@ -4219,6 +4256,8 @@
         function endTripInTraffic() {
             const part = Math.round(mission ? mission.fare * 0.4 : 0);
             stats.earned += part;
+            career.balance += part;
+            saveCareer();
             stats.cancelled++;
             const S = SPOTS[pass.dest];
             walkers.push({ mesh: makeRider(pass.color), x: car.x, z: car.z - 2, tx: S.doorX, tz: S.doorZ });
@@ -4294,13 +4333,17 @@
             resetFares();
             Object.assign(stats, { earned: 0, trips: 0, accepted: 0, declined: 0, missed: 0, cancelled: 0, violations: 0, fines: 0 });
             strikes = 0;
-            driverRating = 5;
+            driverRating = career.rating;
             gameOver = false;
             walkT = wrongT = recklessT = smoothT = 0;
             warn = { text: '', t: 0 };
             car.v = 0;
             elOver.hidden = true;
-            tod = pick([5.5, 6, 12, 16.5, 19.5]); // shifts start in the morning rush, midday, or the evening rush
+            const shiftHour = new URLSearchParams(location.search).get('shift');
+            tod = ({ morning: 7, afternoon: 14, evening: 19.5 })[shiftHour] ??
+                (window.UBR_LOS_ARCOS ? 12 : pick([5.5, 6, 12, 16.5, 19.5]));
+            gasP = brkP = car.steer = 0;
+            driverView?.reset();
             toast(tr('goal', SHIFT_GOAL, SHIFT_HOURS));
         }
 
@@ -4372,6 +4415,9 @@
             l = String(l).slice(0, 2).toLowerCase();
             return I18N[l] ? l : 'en';
         };
+        Object.assign(I18N.es, { delivery: 'Envío', collect: 'Recoger pedido', deliver: 'Entregar pedido', collected: 'Pedido recogido', delivered: 'Pedido entregado' });
+        Object.assign(I18N.en, { delivery: 'Delivery', collect: 'Collect order', deliver: 'Deliver order', collected: 'Order collected', delivered: 'Order delivered' });
+        Object.assign(I18N.ja, { delivery: '配達', collect: '商品を受け取る', deliver: '商品を届ける', collected: '受け取り完了', delivered: '配達完了' });
         const tr = (k, ...a) => {
             const v = I18N[gameLang()][k] ?? I18N.en[k];
             return typeof v === 'function' ? v(...a) : v;
@@ -4507,6 +4553,7 @@
             // time limit scales with the route length (and the zone's traffic); past it the rider gets impatient
             const total = (18 + gap / 9) * (1 + 0.25 * congestionAt(zoneAt(car.x, car.z)));
             pass = {
+                delivery: !!mission?.delivery,
                 dest: f.dest,
                 color: f.color,
                 party: mission ? mission.party || 1 : 1,
@@ -4526,7 +4573,7 @@
             boardT = 0;
             route = [];
             routeKey = '';
-            toast(mission ? `Trip started · ${mission.name}` : 'Hola!');
+            toast(mission?.delivery ? tr('collected') : mission ? `Trip started · ${mission.name}` : 'Hola!');
         }
         function dropOff() {
             const dest = pass.dest;
@@ -4541,10 +4588,16 @@
                 const earned = Math.max(20, Math.round(pass.reward * clamp(1 - late / 120, 0.6, 1))) + tip;
                 stats.earned += earned;
                 stats.trips++;
-                driverRating = Math.round((driverRating * 0.8 + stars * 0.2) * 100) / 100;
+                career.ratings.push(stars);
+                if (career.ratings.length > 100) career.ratings.shift();
+                career.rating = driverRating = career.ratings.reduce((a, b) => a + b, 0) / career.ratings.length;
+                career.balance += earned;
+                saveCareer();
                 toast(`+$${earned} MXN · rated ★${stars.toFixed(1)}${tip ? ` · tip $${tip}` : ''}`);
                 sfx('ok');
-                if (stars >= 4.5) {
+                if (mission.delivery) {
+                    say('DRIVER', tr('delivered'), 'proud');
+                } else if (stars >= 4.5) {
                     say('RIDER', tip ? 'Gracias, te dejé propina. ¡Buen turno!' : '¡Gracias por el viaje!', 'happy');
                     if (tip) cam.proud = 3;
                     say('DRIVER', 'Misión cumplida.', 'proud');
@@ -4556,7 +4609,7 @@
                 dispatchT = 5 + simulationRandom() * 5;
             }
             const S = SPOTS[dest];
-            walkers.push({ mesh: makeRider(color), x: car.x, z: car.z, tx: S.doorX, tz: S.doorZ });
+            if (!pass.delivery) walkers.push({ mesh: makeRider(color), x: car.x, z: car.z, tx: S.doorX, tz: S.doorZ });
             pass = null;
             dropT = 0;
             route = [];
@@ -4642,7 +4695,8 @@
         }
         function refreshSurge() {
             ZONES.forEach((z) => {
-                z.surge = simulationRandom() < 0.55 ? 1 : Math.round((1.2 + simulationRandom() * 0.7) * 10) / 10;
+                const load = congestionAt(z);
+                z.surge = Math.round((1 + load * (0.4 + simulationRandom() * 0.6)) * 10) / 10;
             });
         }
         refreshSurge();
@@ -4656,23 +4710,34 @@
             const pool = (inZone.length ? inZone : cands.slice(0, 3)).slice(0, 5);
             const pickup = pool[Math.floor(simulationRandom() * pool.length)].i;
             const same = SPOTS.map((s, i) => i).filter((i) => i !== pickup && SPOTS[i].zone === SPOTS[pickup].zone);
-            let dest;
-            if (same.length && simulationRandom() < 0.6) dest = same[Math.floor(simulationRandom() * same.length)];
-            else {
-                do dest = Math.floor(simulationRandom() * N);
-                while (dest === pickup);
-            }
+            const destinations = same.length && simulationRandom() < 0.6 ? same : SPOTS.map((s,i)=>i).filter(i=>i!==pickup);
+            const popular = tod >= 6 && tod < 10 ? /Campus|Hospital|Terminal|Aeropuerto|Tec de Monterrey/i
+                : tod >= 17 && tod < 22 ? /Refugio|Privalia|Juriquilla|Milenio|Plaza|Jardín/i : /Plaza|Centro|Jardín|Parque/i;
+            const preferred = destinations.filter(i=>popular.test(SPOTS[i].name));
+            const choices = preferred.length && simulationRandom()<0.55 ? preferred : destinations;
+            const dest = choices[Math.floor(simulationRandom()*choices.length)];
             const P = SPOTS[pickup];
             const D = SPOTS[dest];
-            const pickKm = km(manhattan(P.doorX, P.doorZ, car.x, car.z));
-            const tripKm = km(manhattan(P.doorX, P.doorZ, D.doorX, D.doorZ));
+            function roadKm(x,z,heading,spot) {
+                const path = routePath(x,z,heading,spot.parkX,spot.parkZ);
+                if (!path?.length) return km(manhattan(x,z,spot.doorX,spot.doorZ));
+                let distance=0;
+                for (const point of path) { distance+=Math.hypot(point.x-x,point.z-z); x=point.x; z=point.z; }
+                return km(distance+Math.hypot(spot.parkX-x,spot.parkZ-z));
+            }
+            const pickKm = roadKm(car.x,car.z,car.th,P);
+            const tripKm = roadKm(P.parkX,P.parkZ,Math.atan2(P.parkZ-D.parkZ,D.parkX-P.parkX),D);
             const tripMin = Math.round((tripKm / 28) * 60 + 3);
             const etaMin = Math.max(1, Math.round((pickKm / 28) * 60));
             const surge = P.zone.surge;
             // simulated fare: base + per km + per minute, times the zone's demand multiplier
-            const party = simulationRandom() < 0.62 ? 1 : simulationRandom() < 0.7 ? 2 : 3;
-            const fare = Math.round(Math.max(45, (22 + 6 * tripKm + 1.1 * tripMin) * surge) * (1 + 0.22 * (party - 1)));
+            const mealRush = tod >= 13 && tod < 16 || tod >= 19 && tod < 22;
+            const delivery = simulationRandom() < (mealRush ? 0.56 : 0.22);
+            const party = delivery ? 0 : simulationRandom() < 0.62 ? 1 : simulationRandom() < 0.7 ? 2 : 3;
+            const fare = delivery ? Math.round((24 + 4.8 * tripKm + 0.65 * tripMin) * surge)
+                : Math.round(Math.max(45, (22 + 8.4 * tripKm + 1.1 * tripMin) * surge));
             offer = {
+                delivery,
                 pickup,
                 dest,
                 fare,
@@ -4693,11 +4758,12 @@
             const riderRating = parseFloat(offer.rating);
             const busy = congestionAt(zone);
             const etaGame = manhattan(P.doorX, P.doorZ, car.x, car.z) / 12;
-            offer.patience = Math.round(etaGame * 1.8 + 28);
+            offer.patience = Math.round(Math.max(etaGame,pickKm * 1000 / 12) * 1.8 + 28);
             const pWait = 0.2 + (5 - riderRating) * 1.2 + 0.3 * busy; // lower rating / busier zone = more waiting
             offer.delay =
                 simulationRandom() < pWait ? Math.round(6 + simulationRandom() * (14 + 60 * (5 - riderRating + busy * 0.5))) : 0;
             offer.maxWait = 70;
+            if (delivery) offer.delay = 0;
             offerBeepT = 0;
             showOffer();
         }
@@ -4714,7 +4780,7 @@
                     spot: mission.pickup,
                     dest: mission.dest,
                     color: mission.color,
-                    mesh: makeRider(mission.color),
+                    mesh: mission.delivery ? makeParcel() : makeRider(mission.color),
                     beacon: makeBeacon('#ffc34d'),
                     boarding: 0,
                 },
@@ -4850,8 +4916,20 @@
                 const base = taxiSupport();
                 if (base && supportedStep(dx, dz, base)) continue;
                 const along = base ? dx * base.tx + dz * base.tz : 0;
-                if (Math.abs(along) > 0.015 && supportedStep(along * base.tx, along * base.tz, base)) car.v *= 0.94;
-                else car.v = 0;
+                if (base && Math.abs(along) > 0.00001) {
+                    // A wheel can turn across the kerb while the centre is still on the road.
+                    // Recover clearance toward the current lane, keeping the deck and axle checks.
+                    const points = epts[base.k], j = base.j * 2;
+                    const offset = (car.z - points[j + 1]) * base.tx - (car.x - points[j]) * base.tz;
+                    const inward = clamp(offset, -Math.abs(dist / steps), Math.abs(dist / steps));
+                    if (supportedStep(along * base.tx, along * base.tz, base) ||
+                        supportedStep(along * base.tx + base.tz * inward, along * base.tz - base.tx * inward, base)) {
+                        car.v *= Math.exp(-0.025 * Math.abs(dist / steps));
+                        continue;
+                    }
+                }
+                car.v = 0;
+                aSm = 0;
                 break;
             }
             car.odo += Math.sign(dist) * Math.hypot(car.x - startX, car.z - startZ);
@@ -4889,7 +4967,8 @@
             if (batt <= 0) thr = 0; // flat battery: coast to a stop and recharge
             // the pedals are pressed and released gradually, like a foot on them
             gasP += ((thr > 0.05 ? thr : 0) - gasP) * Math.min(1, dt * (thr > 0.05 ? 2.4 : 6));
-            brkP += ((down ? 1 : 0) - brkP) * Math.min(1, dt * (down ? 7 : 8));
+            const brakeDemand = keys.ArrowDown || keys.KeyS || touch.brake ? 1 : pad.brake;
+            brkP += (brakeDemand - brkP) * Math.min(1, dt * (down ? 7 : 8));
             let v = car.v;
             const VMAX = 160 / 3.6; // GWM ORA 03: 160 km/h
             const vCap = batt < 10 ? 14 : VMAX; // low battery: limp mode
@@ -4909,7 +4988,7 @@
             // jerk limit: the car builds torque smoothly and eases off just as smoothly
             aSm += clamp(aT - aSm, -14 * dt, 7 * dt);
             v += aSm * dt;
-            if ((hand || down) && car.v > 0 && v < 0) {
+            if (hand && car.v * v <= 0 || down && car.v > 0 && v < 0) {
                 v = 0; // braking never throws the car into reverse
                 aSm = 0;
             }
@@ -4925,8 +5004,18 @@
             car.v = v;
             let steer = (left ? 1 : 0) - (right ? 1 : 0);
             if (Math.abs(pad.steer) > Math.abs(steer)) steer = pad.steer;
-            car.steer = steer * 0.5;
-            car.th += ((steer * 1.9 * clamp(v / 7, -1, 1)) / (1 + Math.abs(v) / 38)) * dt;
+            // Low-speed bicycle model, 2.65 m wheelbase. Limit lateral acceleration at speed.
+            const lock = Math.atan2(2.65 * 6.8, Math.max(26, v * v));
+            const targetSteer = steer * lock;
+            car.steer = (car.steer || 0) + clamp(targetSteer - (car.steer || 0), -1.65 * dt, 1.65 * dt);
+            const previousHeading = car.th;
+            car.th += v / 2.65 * Math.tan(car.steer) * dt;
+            const base = taxiSupport();
+            if (base && car.th !== previousHeading) {
+                const fore = 1.35 * Math.cos(car.th), side = -1.35 * Math.sin(car.th);
+                if (!wheelSupport(car.x+fore, car.z+side, base, .89) ||
+                    !wheelSupport(car.x-fore, car.z-side, base, .89)) car.th = previousHeading;
+            }
             move(v * dt);
         }
         function driveAuto(dt) {
@@ -4968,6 +5057,7 @@
         // the rider is at the pickup spot: sometimes they ask you to wait (longer for low ratings and busy zones)
         function riderArrived() {
             const m = mission;
+            if (m.delivery) { toast(tr('collect')); return; }
             if (m.delay <= 2) {
                 say('RIDER', '¡Ya te vi! Voy para allá.', 'happy');
                 return;
@@ -5006,6 +5096,8 @@
                 sfx('miss');
             } else {
                 stats.earned += 25;
+                career.balance += 25;
+                saveCareer();
                 toast(`${m.name} did not show up · wait fee +$25`);
                 say('DRIVER', 'Cuota de espera cobrada. Siguiente misión.', 'calm');
                 sfx('decline');
@@ -5013,7 +5105,7 @@
         }
 
         function service(dt) {
-            const slow = Math.abs(car.v) < 4.5;
+            const slow = Math.abs(car.v) < 0.65 && !driverView?.walking;
             if (!pass) {
                 const f = nearestFare();
                 const d = f ? doorDist(f.spot) : 1e9;
@@ -5093,13 +5185,15 @@
             pollPad();
             radioDuck();
             if (mapOpen && mode === 'play') return; // the big map pauses the game
+            if (driverView?.menuOpen) return;
             const n = Math.max(1, Math.ceil(dt / 0.04));
             const h = dt / n;
             for (let i = 0; i < n; i++) {
                 t += h;
                 if (mode === 'play') {
                     const previousOdo = car.odo, previousSpeed = car.v;
-                    driveManual(h);
+                    if (driverView?.walking) driverView.walk(h, keys, touch, pad);
+                    else driveManual(h);
                     if (!gameOver) {
                         const distanceKm = km(Math.abs(car.odo - previousOdo));
                         const hours = Math.max(h / 3600, distanceKm / URBAN_KMH);
@@ -5406,7 +5500,7 @@
             if (!o) return;
             $('.ubr-offer-fare').textContent = money(o.fare);
             $('.ubr-surge').textContent = o.surge >= 1.2 ? `x${o.surge.toFixed(1)} demand` : '';
-            $('.ubr-offer-rider').textContent = `★ ${o.rating} · ${o.name}${o.party > 1 ? ' · ×' + o.party : ''}`;
+            $('.ubr-offer-rider').textContent = `${o.delivery ? tr('delivery') + ' · ' : ''}★ ${o.rating} · ${o.name}${o.party > 1 ? ' · ×' + o.party : ''}`;
             $('.ubr-pick-name').textContent = SPOTS[o.pickup].name;
             $('.ubr-pick-meta').textContent = `${o.etaMin} min away · ${o.pickKm.toFixed(1)} km`;
             $('.ubr-drop-name').textContent = SPOTS[o.dest].name;
@@ -5549,7 +5643,10 @@
             const links = document.createElement('div');
             links.style.cssText = 'position:relative;display:flex;justify-content:center;flex-wrap:wrap';
             for (const [href, labels] of [
-                ['./fotorealista.html?drive', { es: 'Manejar el ORA en Los Arcos', en: 'Drive the ORA at Los Arcos', ja: 'ロス・アルコスでORAを運転' }],
+                ['./index.html?drive&shift=morning', { es: 'Local · Mañana', en: 'Local · Morning', ja: 'ローカル・朝' }],
+                ['./index.html?drive&shift=afternoon', { es: 'Local · Tarde', en: 'Local · Afternoon', ja: 'ローカル・午後' }],
+                ['./index.html?drive&shift=evening', { es: 'Local · Noche', en: 'Local · Evening', ja: 'ローカル・夜' }],
+                ['./fotorealista.html?drive', { es: 'Streaming · Los Arcos', en: 'Streaming · Los Arcos', ja: 'ストリーミング・ロスアルコス' }],
                 ['./catalogo.html', { es: 'Catálogo 3D', en: '3D catalog', ja: '3Dカタログ' }],
                 ['./fotorealista.html', { es: 'Querétaro fotorrealista', en: 'Photorealistic Querétaro', ja: 'ケレタロの3D実写地図' }],
             ]) {
@@ -5851,6 +5948,8 @@
             dead: 'dead',
         };
         const driverArt = {};
+        const capLogo = new Image();
+        capLogo.src = './assets/images/ubr-action-logo.png';
         ['calm', 'happy', 'proud', 'worry', 'stress', 'shock', 'angry', 'annoyed', 'dead'].forEach((n) => {
             const im = new Image();
             im.decoding = 'async';
@@ -6164,6 +6263,19 @@
                 roundRectPath(g, px, py, sz, sz, 16);
                 g.clip();
                 g.drawImage(dImg, px, py, sz, sz);
+                if (capLogo.complete && capLogo.naturalWidth) {
+                    g.save();
+                    const mood = DRIVER_ART[dm] || 'calm';
+                    const cx = { calm:.48, happy:.48, proud:.51, shock:.49, angry:.43, stress:.44 }[mood] || .47;
+                    g.translate(px + sz*cx, py + sz*(mood === 'dead' ? .15 : .13));
+                    g.rotate(-.045);
+                    g.fillStyle = '#15252c';
+                    g.beginPath();
+                    roundRectPath(g, -sz*.125, -sz*.05, sz*.25, sz*.1, sz*.02);
+                    g.fill();
+                    g.drawImage(capLogo, -sz*.112, -sz*.035, sz*.224, sz*.07);
+                    g.restore();
+                }
                 g.restore();
                 g.strokeStyle = cam.proud > 0 ? '#ffd98a' : dm === 'angry' || dm === 'shock' || dm === 'stress' ? '#ff6b75' : '#8debdc';
                 g.lineWidth = 2.5;
@@ -6225,7 +6337,7 @@
             const g = pctx;
             const W = paxCanvas.width;
             const H = paxCanvas.height;
-            const n = pass ? Math.min(3, pass.party || 1) : 0;
+            const n = pass && !pass.delivery ? Math.min(3, pass.party || 1) : 0;
             const pages = n ? n + 1 : 1;
             const total = pages + 1; // the front cam plus the passenger cards
             deck = ((deck % total) + total) % total;
@@ -6527,6 +6639,7 @@
                 const who = mission ? mission.name : '';
                 const waiting = mission && !pass && mission.arrived && mission.delay > 2;
                 elLabel.textContent = pass ? `DROP-OFF · ${who}` : waiting ? `RIDER COMING · ${who}` : `PICKUP · ${who}`;
+                if (mission?.delivery) elLabel.textContent = (pass ? tr('deliver') : tr('collect')) + ' · ' + who;
                 elName.textContent = S.name;
                 const d = doorDist(sp);
                 let extra = '';
@@ -6580,7 +6693,7 @@
                 beam.target.position.set(x, renderedFloor(x, z, c.lift), z);
             });
         }
-        function renderedFloor(x, z, level) {
+        function renderedFloor(x, z, level, requireMesh = false) {
             if (!floorMesh) return groundHeight(x, z) + (level || 0) + 0.2;
             // Use the same diagonal as the visible terrain grid on unpaved ground.
             const cellX = Math.floor(x / CELL), cellZ = Math.floor(z / CELL);
@@ -6593,7 +6706,7 @@
                 : A * (1 - v) + groundHeight(ax, az + step) * (v - u) + C * u;
             const expected = terrainY(x, z) + (level || 0) + 0.18;
             const surface = floorMesh.height(x, z, expected, h);
-            return level !== undefined && Math.abs(surface - expected) > 1.1 ? expected : surface;
+            return !requireMesh && level !== undefined && Math.abs(surface - expected) > 1.1 ? expected : surface;
         }
         function seatVehicle(group, x, z, yaw, level) {
             const wheels = group.userData.modelState?.contacts;
@@ -6679,7 +6792,7 @@
             }
             const pulse = Math.sin(t * 4) > 0 ? 1.3 : 0.2;
             blinkers.forEach((b) => (b.emissiveIntensity = pulse));
-            passHead.visible = !!pass;
+            passHead.visible = !!pass && !pass.delivery;
             if (pass) passHead.material.color.set(pass.color);
             for (const f of fares) {
                 models?.posePerson(f.mesh, f.boarding > 0, t);
@@ -6724,8 +6837,10 @@
             const fx = Math.cos(camTh);
             const fz = -Math.sin(camTh);
             const sway = mode === 'play' ? 0 : Math.sin(t * 0.07) * 6;
-            camera.position.set(car.x - fx * 13 - fz * sway, car.y + 4.1, car.z - fz * 13 + fx * sway);
+            const chaseDistance = window.UBR_DRIVE ? 20 : 13;
+            camera.position.set(car.x - fx * chaseDistance - fz * sway, car.y + (window.UBR_DRIVE ? 9 : 4.1), car.z - fz * chaseDistance + fx * sway);
             camera.lookAt(car.x + fx * 2.4, car.y + 0.6, car.z + fz * 2.4);
+            driverView?.pose(mode === 'play', t);
             sky.position.set(camera.position.x, car.y, camera.position.z);
         }
 
@@ -7367,6 +7482,13 @@
         }
         // Streaming changes the view only. Floor contact, collisions and shift state use the local game world.
         const driveCamera = window.UBR_DRIVE;
+        driverView = window.createUbrDriver?.({
+            THREE, scene, camera, hud, car, carGroup, models, career, saveCareer, gameLang, insideBuilding,
+            renderedFloor: (x,z,height) => renderedFloor(x,z,height-terrainY(x,z)-.18,true),
+            getShift: () => ({ mode, gameOver, mapOpen, hour: tod }), toast,
+            casino: SPOTS.find(s => s.name.startsWith('Winland')),
+            vendors: () => Array.from(chunks.values(), chunk => chunk.userData.vendor).filter(Boolean),
+        });
         const driveDirection = new THREE.Vector3();
         let streamedView = null, localFar;
         function renderDrivingScene() {
@@ -7375,7 +7497,8 @@
                 camera.getWorldDirection(driveDirection);
                 const pos = camera.position;
                 const streamed = driveCamera(LAT0 - pos.z * SCALE / 110574, LNG0 + pos.x * SCALE / GEO_X,
-                    Y0 + pos.y / EXAG, driveDirection, camera.fov, camera.aspect, daylight(), mapOpen);
+                    Y0 + pos.y / EXAG, driveDirection, camera.fov, camera.aspect, daylight(), mapOpen,
+                    LAT0-car.z*SCALE/110574, LNG0+car.x*SCALE/GEO_X, Y0+(car.y-.2)/EXAG, refRel, tod);
                 if (streamed !== streamedView) {
                     streamedView = streamed;
                     if (streamed) camera.layers.disable(1); else camera.layers.enable(1);
@@ -7501,6 +7624,7 @@
         ];
         addEventListener('keydown', (e) => {
             if (!full) return;
+            if (driverView?.menuOpen) return;
             if (e.key === 'Escape' && !STANDALONE) {
                 setFull(false);
                 return;
@@ -7523,6 +7647,9 @@
                     ensureAudio();
                     setOnline(!online);
                 } else if (e.code === 'KeyM') toggleMap();
+                else if (e.code === 'KeyV') driverView?.changeCamera();
+                else if (e.code === 'KeyF') driverView?.changeSeat();
+                else if (e.code === 'KeyE') driverView?.interact();
                 else if (mapOpen && (e.code === 'Equal' || e.code === 'NumpadAdd')) zoomMap(1.4);
                 else if (mapOpen && (e.code === 'Minus' || e.code === 'NumpadSubtract')) zoomMap(1 / 1.4);
                 else if (e.code === 'KeyT') radioToggle();

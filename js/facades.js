@@ -63,6 +63,29 @@ window.createQroFacades = function (THREE, material) {
         night.restore();
     }
     material.map = new THREE.CanvasTexture(paint);
+    const plaster = new Image();
+    plaster.onload = () => {
+        // Multiply scan detail into the plaster while preserving window glass and trim.
+        const scan = document.createElement('canvas');
+        scan.width = scan.height = size;
+        const ctx = scan.getContext('2d');
+        ctx.drawImage(plaster, 0, 0, size, size);
+        const pixels = ctx.getImageData(0, 0, size, size).data;
+        const atlas = g.getImageData(0, 0, paint.width, size);
+        const palette = [[238,225,189], [237,201,164], [164,183,186], [193,193,183], [223,193,156]];
+        let mean = 0;
+        for (let i = 0; i < pixels.length; i += 4) mean += pixels[i];
+        mean /= size * size;
+        for (let y = 0; y < size; y++) for (let x = 0; x < size * palette.length; x++) {
+            const i = (y * paint.width + x) * 4, base = palette[Math.floor(x / size)];
+            if (atlas.data[i] !== base[0] || atlas.data[i + 1] !== base[1]) continue;
+            const detail = pixels[(y * size + x % size) * 4] - mean;
+            for (let c = 0; c < 3; c++) atlas.data[i + c] += detail * 1.2;
+        }
+        g.putImageData(atlas, 0, 0);
+        material.map.needsUpdate = true;
+    };
+    plaster.src = './assets/map/wall-plaster-04.webp';
     material.emissiveMap = new THREE.CanvasTexture(lights);
     // The tile number is constant over each triangle. Repeat in metres inside the selected bay.
     material.onBeforeCompile = (shader) => {

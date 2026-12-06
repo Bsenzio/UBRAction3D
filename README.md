@@ -10,7 +10,9 @@ traffic rules, the pedestrians and the battery of your GWM ORA 03.
 
 [Explore Querétaro with Google Photorealistic 3D Tiles](fotorealista.html). The viewer opens at Los Arcos and streams the area you visit. Use a browser key restricted to the Map Tiles API and the viewer's origin. The key is held in memory for the current visit.
 
-[Drive the ORA at Los Arcos with Google scenery](fotorealista.html?drive) or [start the same shift with packaged scenery](index.html?drive). The chase camera follows the game's road elevation and heading. The game draws nearby roads, vehicles, buildings and pedestrians. Google supplies the surrounding scenery live. The local scenery button continues the shift in place. For offline driving, serve this checkout over localhost. The Three.js runtime, model loaders, GLBs, road network and terrain textures are included. Radio streams require internet.
+[Drive the ORA at Los Arcos with Google scenery](fotorealista.html?drive) or [start a free local shift](index.html?drive). Google streams the streets and surrounding buildings when detailed coverage loads. The game draws the ORA, traffic, pedestrians and interactive stalls. Switching to local scenery continues the shift in place. The default local game includes its Three.js runtime, models, road network, terrain and scanned plaster. Radio streams require internet.
+
+V switches between cockpit and exterior views. Stop and press F to leave the ORA or return at the driver's door. Walk with WASD and use E to find food stalls and the practice card game at Plaza Constituyentes. Completed passenger and parcel jobs fund an in-game MXN wallet. The player's profile and recent reviews stay in this browser. The [playable UBR Action avatar](catalogo.html#ubraction) has the original blog mesh and cap logo. [Plastered Wall 04, CC0](https://polyhaven.com/a/plastered_wall_04)
 
 This is the full-3D build of the game that also runs as an ASCII / Doom-style background on the
 [portfolio](https://bsenzio-savinob.com/blog.html). Both share the same engine (`js/game.js`).
