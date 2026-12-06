@@ -1,4 +1,28 @@
 // Only the standalone page loads this file. The build lists the GLBs actually packaged.
+window.UBR_WARDROBE = {
+    characters: {
+        ceramist: 'Ceramista|Ceramicist|陶芸家',
+        architect: 'Arquitecto|Architect|建築士',
+        photographer: 'Fotógrafa|Photographer|写真家',
+        bookseller: 'Librero|Bookseller|書店員',
+        dancer: 'Instructora de danza|Dance instructor|ダンス講師',
+        busdriver: 'Chofer de autobús|Bus driver|バス運転手',
+        florist: 'Florista|Florist|花屋',
+        electrician: 'Electricista|Electrician|電気工事士',
+        violinist: 'Violinista|Violinist|バイオリニスト',
+        runner: 'Corredor|Runner|ランナー',
+    },
+    styles: {
+        original: 'Original|Original|オリジナル',
+        stripes: 'Rayas|Stripes|ストライプ',
+        check: 'Cuadros|Checks|チェック',
+        panels: 'Bicolor|Two-tone|ツートーン',
+        twill: 'Espiga|Herringbone|ヘリンボーン',
+    },
+    key(character, style) {
+        return style === 'original' ? character : character + '_' + style;
+    },
+};
 window.createQroModels = function (THREE, loadScript) {
     const files = new Map(Object.entries(window.UBR_MODEL_FILES));
     const cache = new Map();
@@ -25,6 +49,24 @@ window.createQroModels = function (THREE, loadScript) {
         builder: ['ped_man', 'builder', 1.17, 1.05],
         graduate: ['ped_man', 'graduate', 0.92, 1.01],
     };
+    const wardrobe = window.UBR_WARDROBE;
+    const characters = Object.keys(wardrobe.characters);
+    const styles = Object.keys(wardrobe.styles);
+    const originalCivilians = Object.keys(people).filter((name) => name !== 'officer' && name !== 'traffic_officer');
+    const streetPeople = [];
+    // Spread silhouettes and outfits across the cycle, including on short trips.
+    for (let round = 0; round < styles.length; round++) {
+        characters.forEach((character, index) => {
+            const style = styles[(round + index) % styles.length];
+            const key = wardrobe.key(character, style);
+            people[key] = ['ped_' + character, style === 'original' ? null : key, 1, 1];
+            streetPeople.push(key);
+            if ((round * characters.length + index) % 3 === 0 && originalCivilians.length) {
+                streetPeople.push(originalCivilians.shift());
+            }
+        });
+    }
+    streetPeople.push(...originalCivilians);
     const base = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
     let loader;
     let skeletonUtils;
@@ -174,5 +216,5 @@ window.createQroModels = function (THREE, loadScript) {
             group.add(stand);
         }).catch((error) => console.warn('UBR could not load ' + name, error.message));
     }
-    return { attach, queue, poseVehicle, posePerson, vehicleVariant, placeStand };
+    return { attach, queue, poseVehicle, posePerson, vehicleVariant, placeStand, streetPeople };
 };

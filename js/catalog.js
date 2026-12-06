@@ -9,8 +9,18 @@
     document.querySelector('h1').textContent = title + ' · UBR Action';
     document.querySelector('a').textContent = local('Volver al juego|Back to the game|ゲームに戻る');
     document.querySelector('#controls').textContent = local('Arrastra para girar. Usa la rueda o dos dedos para acercarte.|Drag to rotate. Scroll or pinch to zoom.|ドラッグで回転、ホイールまたはピンチで拡大。');
-    const selector = document.querySelector('select');
+    const selector = document.querySelector('#model');
     selector.setAttribute('aria-label', local('Modelo|Model|モデル'));
+    const outfit = document.querySelector('#outfit');
+    outfit.setAttribute('aria-label', local('Vestuario|Outfit|衣装'));
+    const wardrobe = window.UBR_WARDROBE;
+    const variations = new Map();
+    for (const [style, label] of Object.entries(wardrobe.styles)) {
+        outfit.append(new Option(local(label), style));
+        for (const character of Object.keys(wardrobe.characters)) {
+            variations.set(wardrobe.key(character, style), { character, style });
+        }
+    }
     const groups = [
         ['Vehículos|Vehicles|車両', {
             ora03: 'GWM ORA 03', veh_hatch: 'Hatchback', veh_vocho: 'Vocho', veh_suv: 'SUV', veh_taxi: 'Taxi',
@@ -29,6 +39,7 @@
             elder: 'Adulto mayor|Older resident|年配の住民', market: 'Comerciante|Market trader|市場の店主', driver: 'Conductor|Driver|運転手', commuter: 'Pasajera|Commuter|通勤客',
             officer: 'Agente municipal|Municipal officer|市警職員', traffic_officer: 'Agente de tránsito|Traffic officer|交通警察官',
         }],
+        ['Personas con cinco vestuarios|People with five outfits|衣装を選べる人物', wardrobe.characters],
         ['Puestos|Food stalls|屋台', { puesto_pastor: 'Tacos al pastor', puesto_guisado: 'Tacos de guisado' }],
     ];
     for (const [name, entries] of groups) {
@@ -75,9 +86,13 @@
         draw();
     }).observe(canvas);
     let current;
+    let framedCharacter;
     async function select(id) {
-        if (!Array.from(selector.options).some((option) => option.value === id)) id = 'ora03';
-        selector.value = id;
+        const variation = variations.get(id);
+        if (!variation && !Array.from(selector.options).some((option) => option.value === id)) id = 'ora03';
+        selector.value = variation?.character || id;
+        outfit.hidden = !variation;
+        if (variation) outfit.value = variation.style;
         if (current) scene.remove(current);
         const group = new THREE.Group();
         current = group;
@@ -94,6 +109,12 @@
             return;
         }
         models.posePerson(group, false, .5);
+        if (!variation || framedCharacter !== variation.character) frameModel(group, id);
+        framedCharacter = variation?.character;
+        draw();
+        status.textContent = selector.selectedOptions[0].text + (variation ? ' · ' + outfit.selectedOptions[0].text : '');
+    }
+    function frameModel(group, id) {
         const bounds = new THREE.Box3().setFromObject(group);
         const height = bounds.max.y - bounds.min.y;
         const target = bounds.getCenter(new THREE.Vector3());
@@ -117,10 +138,9 @@
         orbit.minDistance = human ? .55 : .7;
         orbit.maxDistance = radius * 3;
         orbit.update();
-        draw();
-        status.textContent = selector.selectedOptions[0].text;
     }
     selector.addEventListener('change', () => { location.hash = selector.value; });
+    outfit.addEventListener('change', () => { location.hash = wardrobe.key(selector.value, outfit.value); });
     window.addEventListener('hashchange', () => select(location.hash.slice(1)));
     select(location.hash.slice(1));
 })();

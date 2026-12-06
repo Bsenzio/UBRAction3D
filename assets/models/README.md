@@ -55,7 +55,7 @@ The QroBus is an artistic representation of a 12 m rigid bus. The livery referen
 
 The food stalls include a striped canopy, counter, stools, salsa bowls, warming tortillas and individual signs. Al pastor includes a vertical spit and pineapple. Guisado includes three clay cooking pots. The fictional lettering on both sides of the patrol sedan reads **LaTira QRO S.A.** The rear plate uses the portfolio’s transparent UBR Action wordmark, embedded in the ORA GLB.
 
-The catalog in the standalone game lets players inspect all 42 entries from any angle. The ten new appearances are a taco cook, baker, barista, mechanic, gardener, courier, nurse, teacher, construction worker and university student. They use the named base rigs plus individual wardrobe textures and body proportions.
+This catalog expansion brought the standalone game to 42 entries, viewable from any angle. The ten new appearances are a taco cook, baker, barista, mechanic, gardener, courier, nurse, teacher, construction worker and university student. They use the named base rigs plus individual wardrobe textures and body proportions.
 
 | Asset | Prompt description | Geometry task | Texture task |
 | --- | --- | --- | --- |
@@ -76,3 +76,35 @@ The catalog in the standalone game lets players inspect all 42 entries from any 
 | --- | --- | --- | --- |
 | `ped_worker` | `01a24b0a-8fbb-7464-ac6f-6210233a181f` | `01a24b0a-a9c5-7119-8699-5dd0a359866e` | `01a24b0b-4a03-70e0-84b7-244f73047241` |
 | `ped_cook` | `01a24b0a-8d87-757f-8786-fb22575af771` | `01a24b0a-a7d0-750d-a441-690656b3a88b` | `01a24b0b-3664-723d-a9d7-b58720390ad3` |
+
+## Ten additional characters, five outfits each
+
+These ten new Meshy bodies bring the street and catalog to 70 pedestrian appearances on 15 rigs. Each new character has its own face, silhouette, height and wardrobe. The original texture is embedded in the GLB. Stripes, checks, two-tone panels and herringbone each have their own 512 px WebP albedo, painted from the original UV layout using garment colours, surface coordinates and skinning weights. Normal and metallic/roughness maps, skeleton and walk/idle clips are shared across the five appearances. The forty extra wardrobe textures were made locally.
+
+Each base used Meshy T2.5 geometry with a 4,600-triangle target, Meshy 7 PBR texturing, a biped rig check, rigging with a walk cycle and an idle animation. Cost was 24 credits per new character, 240 credits in total. The subject descriptions below were combined with a neutral T-pose, separated legs, empty hands, realistic materials and natural lighting.
+
+| Base | Height | Subject description | Geometry task | Texture task |
+| --- | ---: | --- | --- | --- |
+| `ped_ceramist` | 1.56 m | Ceramicist from contemporary Queretaro Mexico. Short middle-aged Mexican woman with a sturdy build, warm brown complexion, short curly dark hair, long sleeve sage cotton shirt with sleeves down to wrists and a dark waist apron over full-length ochre work trousers, closed clay-dusted brown work shoes. Handcrafted fabric seams and believable folds. | `01a24b24-2e7f-7618-98ed-4c74c5f068f1` | `01a24b24-cca8-707d-8134-9bcfa9b99f21` |
+| `ped_architect` | 1.85 m | Mexican male architect, early forties, tall lean build, olive complexion, short swept-back black hair, round eyeglasses. Pale blue long sleeved oxford shirt over dark slate chinos, tucked hem, thin dark belt, leather shoes. Contemporary professional in Queretaro. | `01a24b24-2dbf-71f7-81c9-01006c20c0b6` | `01a24b24-e519-7324-8244-c1f2bc2ffe83` |
+| `ped_photographer` | 1.69 m | Mexican woman documentary photographer living in Queretaro, young adult with athletic build, deep brown skin, dark curly hair in a compact high bun. Rust canvas photographers vest with pockets layered over an off-white long sleeved top, straight dark olive trousers and tan hiking boots. Empty hands, no camera or bag. | `01a24b24-2d68-72b0-bab8-ac9e39e34037` | `01a24b24-fdb6-74e5-af11-6b26b0b463c0` |
+| `ped_bookseller` | 1.68 m | Mexican bookseller in Queretaro, older stocky man with silver wavy hair, neat short grey beard, reading glasses. Dark wine knitted cardigan over a cotton collared shirt, charcoal pleated full-length trousers, black loafers. Relaxed humane face. | `01a24b27-0317-7335-be32-4ea5445825f0` | `01a24b27-a3ae-70d4-bcff-a3daaf7cc509` |
+| `ped_dancer` | 1.75 m | Mexican adult woman dance instructor in Queretaro, tall and slender, light brown skin, dark straight bob haircut. Plum full-length sleeve fitted zip jacket, graphite full-length joggers with cuffed ankles, low trainers. Contemporary rehearsal clothing. | `01a24b27-19b9-70f4-9028-0df926123ebc` | `01a24b27-ba72-7515-b63e-9e33e02d174d` |
+| `ped_busdriver` | 1.72 m | Mexican intercity bus driver walking on a break in Queretaro, hefty adult man with short black hair and a moustache. Light grey long sleeved uniform shirt with shoulder epaulettes and two pockets, navy straight trousers, belt and black shoes. No logos, no hat. | `01a24b27-235e-7055-94ad-9ad7f6e0d4f1` | `01a24b27-bf75-7192-a96c-c1f2560786b3` |
+| `ped_florist` | 1.60 m | Older Mexican woman florist from Queretaro, full figure, medium brown skin, grey-streaked dark hair arranged in a low bun. Cobalt long sleeved blouse, sand coloured long canvas apron tied at waist over ankle-length brown trousers, practical closed shoes. No flowers in hands. | `01a24b29-158d-7482-af8b-1050b55c695e` | `01a24b29-9c96-74b7-9181-297d1b613c87` |
+| `ped_electrician` | 1.78 m | Mexican electrician in Queretaro, wiry adult man with brown complexion, dark trimmed goatee, short black hair below a yellow safety helmet. Navy long sleeve work jacket, faded blue cargo trousers with knee patches, dark lace up work boots. Empty hands and no tools. | `01a24b29-498f-75a9-a224-d2b45a561d43` | `01a24b29-eca4-779e-b26c-b9e64690e8e2` |
+| `ped_violinist` | 1.66 m | Young adult Mexican woman violinist on the way to rehearsal in Queretaro. Medium build, brown skin, long black hair tied in a low ponytail. Bottle-green soft blazer over neutral white blouse, long black tailored trousers, flat brown shoes. Empty hands, no instrument. | `01a24b29-4b7d-761f-a9af-1c0792c4f550` | `01a24b29-ecf0-70b9-afa1-a8a52eb0c3a8` |
+| `ped_runner` | 1.73 m | Mexican recreational runner from Queretaro, young adult man with athletic compact build, tan brown skin, short curly hair and plain light running headband. Teal long sleeve athletic jersey with raglan seams, charcoal full length training tights with a loose shorts layer, white running shoes. | `01a24b2b-0915-7710-a916-503361912351` | `01a24b2c-4379-75f5-ad6d-9ff782f59f62` |
+
+| Base | Rig check | Rig and walk | Idle animation |
+| --- | --- | --- | --- |
+| `ped_ceramist` | `01a24b26-3121-74d3-903b-87580e10e1ea` | `01a24b26-4bfc-732e-a4a1-4f237104ba8f` | `01a24b26-d094-7444-81cb-2d6e76f2ebaf` |
+| `ped_architect` | `01a24b26-4063-7181-83e1-1848afc580b8` | `01a24b26-737d-7072-9858-d18762072aca` | `01a24b26-eeeb-73d0-9daa-9dfe87a30f33` |
+| `ped_photographer` | `01a24b26-58cd-703d-8947-5612cabdebcc` | `01a24b26-733c-7757-9de5-5eddcca4f1c8` | `01a24b26-ed3d-778e-8410-ceba5d6f66f4` |
+| `ped_bookseller` | `01a24b28-3e71-7689-a7b4-2867d5ada4d2` | `01a24b28-5a9a-70fa-968a-fb4c053cabaf` | `01a24b28-c704-7791-8259-1bff9ec77b2e` |
+| `ped_dancer` | `01a24b28-63ff-722f-850e-b39cd9cd8ca0` | `01a24b28-7f0e-758c-9d78-bfec5028a72e` | `01a24b29-0a03-71e4-b28b-3b9df8c37dbf` |
+| `ped_busdriver` | `01a24b28-63ca-7421-8030-cd909af78b24` | `01a24b28-7ed8-7411-98e7-f9d4596f157c` | `01a24b29-0372-7009-83f1-6bdb3cca8be8` |
+| `ped_florist` | `01a24b2a-5831-712a-9924-a8990cd7cb78` | `01a24b2a-7417-744a-8d95-1c49e9aa258c` | `01a24b2a-d940-7608-b576-5b8c89444100` |
+| `ped_electrician` | `01a24b2a-8d46-7058-9fcb-161fd5fc23bb` | `01a24b2a-a89d-75f0-8887-7b5daba3852a` | `01a24b2b-332c-71cd-9127-6aabbd59333b` |
+| `ped_violinist` | `01a24b2a-8b1d-709d-9774-ad2a89892b4c` | `01a24b2a-a711-7412-9fc0-ee390db9fdf0` | `01a24b2b-2dc2-715f-8406-426c5844fa37` |
+| `ped_runner` | `01a24b2d-5293-75b7-b272-bf92d85fa060` | `01a24b2d-77c1-7612-8091-5115c461c7c8` | `01a24b2d-e567-75ba-bcdc-4f443174f657` |

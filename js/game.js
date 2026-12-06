@@ -2547,8 +2547,7 @@
         const RIDER_COLORS = ['#ff9ecb', '#ffb36b', '#c9a6ff', '#9dffb8'];
         const riderBody = new THREE.CylinderGeometry(0.22, 0.26, 1, 8);
         const riderHead = new THREE.SphereGeometry(0.21, 8, 6);
-        const pedestrianModels = ['student', 'office', 'vendor', 'neighbour', 'elder', 'market', 'driver', 'commuter'];
-        if (models) pedestrianModels.push('taquero', 'baker', 'barista', 'mechanic', 'gardener', 'courier', 'nurse', 'teacher', 'builder', 'graduate');
+        const pedestrianModels = models?.streetPeople || ['student', 'office', 'vendor', 'neighbour', 'elder', 'market', 'driver', 'commuter'];
         let pedestrianIndex = 0;
         let officerIndex = 0;
         function makeRider(color, role) {
