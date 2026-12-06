@@ -1630,6 +1630,7 @@
         // bridge decks use their own materials so they can turn see-through when the taxi drives underneath
         const deckMat = new THREE.MeshStandardMaterial({ color: '#10141c', roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 1 });
         const deckWalkMat = new THREE.MeshStandardMaterial({ color: '#2a3342', roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 1 });
+        window.applyQroSurfaces?.(THREE, renderer, groundMat, roadMat, deckMat);
         const edgeMat = new THREE.MeshStandardMaterial({ color: '#8e98a6', emissive: '#8e98a6', emissiveIntensity: 0.12, roughness: 0.9, side: THREE.DoubleSide });
         let deckFade = 1;
         const dashMat = new THREE.MeshStandardMaterial({
@@ -2461,7 +2462,13 @@
             const l = add(carGroup, new THREE.SphereGeometry(0.26, 10, 8), glow('#ffe39a', 1.4), 1.72, 0.86, z);
             l.scale.set(0.55, 1, 1);
         });
-        box(carGroup, 0.07, 0.055, 1.28, glow('#e43844', 0.9), -1.43, 1.12, 0);
+        const tailLens = new THREE.MeshStandardMaterial({ color: '#a41d28', emissive: '#ff1827' });
+        const reverseLens = new THREE.MeshStandardMaterial({ color: '#b4bdc4', emissive: '#eff8ff', emissiveIntensity: 0 });
+        box(carGroup, 0.09, 0.07, 1.28, tailLens, -1.61, 1.11, 0);
+        for (const side of [-1, 1]) {
+            box(carGroup, 0.12, 0.08, 0.26, tailLens, -1.92, 0.67, side * 0.49);
+            box(carGroup, 0.12, 0.08, 0.12, reverseLens, -2.02, 0.67, side * 0.29);
+        }
         const wheelPivots = [];
         [
             [1.28, 0.85],
@@ -2486,21 +2493,29 @@
         const carLight = new THREE.PointLight('#ffe2a8', 1.3, 18);
         carLight.position.set(2.8, 1.6, 1.2);
         carGroup.add(carLight);
+        const rearLight = models ? new THREE.PointLight(0xff172e, 0, 6) : null;
+        if (rearLight) {
+            rearLight.position.set(-2.35, 0.72, 0);
+            carGroup.add(rearLight);
+        }
         models?.attach(carGroup, 'ora03');
 
         /* ---------- riders and beacons ---------- */
         const RIDER_COLORS = ['#ff9ecb', '#ffb36b', '#c9a6ff', '#9dffb8'];
         const riderBody = new THREE.CylinderGeometry(0.22, 0.26, 1, 8);
         const riderHead = new THREE.SphereGeometry(0.21, 8, 6);
-        const pedestrianModels = ['student', 'office', 'market', 'elder', 'kid', 'vendor', 'driver'];
+        const pedestrianModels = ['student', 'office', 'vendor', 'neighbour', 'elder', 'market', 'driver', 'commuter'];
         let pedestrianIndex = 0;
+        let officerIndex = 0;
         function makeRider(color, role) {
             const g = new THREE.Group();
             g.userData.riderColor = color;
             add(g, riderBody, glow(color, 0.5), 0, 0.55, 0);
             add(g, riderHead, glow('#f1d3b8', 0.4), 0, 1.45, 0);
             scene.add(g);
-            models?.attach(g, 'ped_' + (role || pedestrianModels[pedestrianIndex++ % pedestrianModels.length]), null, true);
+            const appearance = role === 'officer' ? (officerIndex++ % 2 ? 'traffic_officer' : 'officer')
+                : pedestrianModels[pedestrianIndex++ % pedestrianModels.length];
+            models?.queue(g, appearance);
             return g;
         }
         const beaconGeo = new THREE.CylinderGeometry(0.9, 0.9, 46, 10, 1, true);
@@ -2578,7 +2593,7 @@
         const CLOCK_RATE = 0.025; // demo: a whole day lasts 16 minutes
         const SHIFT_HOURS = 4; // a shift is four game hours...
         const SHIFT_GOAL = 750; // ...and the goal is this many MXN
-        const SHIFT_RATE = SHIFT_HOURS / 1000; // game hours per real second while playing: a shift lasts ~16.7 minutes
+        const URBAN_KMH = 32; // time budget per kilometre on an urban trip
         let shiftLeft = SHIFT_HOURS;
         let shiftDone = false;
         let lastDay = -1;
@@ -2769,7 +2784,7 @@
                 const color = pal[i % pal.length];
                 const g = buildVehicle(type, color);
                 const model = type === 'car' ? (i % 2 ? 'sedan_a' : 'sedan_b') : type;
-                models?.attach(g, 'veh_' + model, color);
+                models?.queue(g, 'veh_' + model, color);
                 g.visible = false;
                 scene.add(g);
                 traffic.push({ mesh: g, bar: g.userData.bar || null, type, color, len: VEH[type].len, wid: VEH[type].wid, active: false, k: 0, dir: 0, u: 0, x: 0, z: 0, fx: 1, fz: 0, v: 0, hold: 0, yaw: 0 });
@@ -3458,6 +3473,9 @@
         }
         // ORA battery: drains while driving, recharges while parked at a charging point
         let batt = 100;
+        const PACK_KWH = 63.14;
+        const TYPICAL_KWH_KM = 0.165;
+        let recentKwhKm = TYPICAL_KWH_KM;
         let battWarn1 = false;
         let battWarn2 = false;
         let chargeSpots = null;
@@ -3472,9 +3490,10 @@
             for (const i of chargeSpots) if (doorDist(i) < 18) return true;
             return false;
         }
-        function charging(dt) {
-            if (batt >= 100 || Math.abs(car.v) > 2 || !chargeNear()) return false;
-            batt = Math.min(100, batt + 9 * dt);
+        function charging(hours) {
+            if (Math.abs(car.v) > 0.15 || gasP > 0.05 || !chargeNear()) return false;
+            const chargeKw = 50 - 35 * clamp((batt - 80) / 20, 0, 1);
+            batt = Math.min(100, batt + (100 * chargeKw * hours) / PACK_KWH);
             if (batt > 40) battWarn1 = battWarn2 = false;
             return true;
         }
@@ -3498,6 +3517,7 @@
             pullT = 0;
             pullGrace = 0;
             batt = 100;
+            recentKwhKm = TYPICAL_KWH_KM;
             battWarn1 = battWarn2 = false;
             peds.forEach((p) => scene.remove(p.mesh));
             peds.length = 0;
@@ -3520,6 +3540,7 @@
                 mapHelp: 'Wheel or +/− to zoom · drag to move · M to close',
                 touchGas: 'GAS', touchBrake: 'BRAKE<br>REV', touchHand: 'HAND<br>BRAKE', touchLeft: 'Steer left', touchRight: 'Steer right',
                 mapCredit: 'Map © OpenStreetMap contributors · Buildings © Overture Maps Foundation · Heights derived from INEGI 5 m elevation models',
+                satelliteCredit: 'Contains modified Copernicus Sentinel data 2024',
                 press: 'PRESS SPACE BAR TO PLAY', tap: 'TAP TO PLAY', skipK: 'SKIP · SPACE', skipT: 'TAP TO SKIP ▸',
                 earn: 'EARNINGS · MXN', map: 'MAP', sndOn: 'SOUND ON', sndOff: 'SOUND OFF', decline: 'Decline', accept: 'Accept',
                 online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', redLight: '⚠ RED LIGHT', policeStop: '🚔 POLICE · PULL OVER', policeWarn: 'Officer: ticket issued. Drive carefully.', camHead: 'FRONT CAM', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
@@ -3537,6 +3558,7 @@
                 mapHelp: 'Rueda o +/− para acercar · arrastra para mover · M para cerrar',
                 touchGas: 'ACEL.', touchBrake: 'FRENO<br>REV.', touchHand: 'FRENO<br>MANO', touchLeft: 'Girar a la izquierda', touchRight: 'Girar a la derecha',
                 mapCredit: 'Mapa © colaboradores de OpenStreetMap · Edificios © Overture Maps Foundation · Alturas derivadas de los modelos de elevación de 5 m del INEGI',
+                satelliteCredit: 'Contiene datos modificados de Copernicus Sentinel de 2024',
                 press: 'PRESIONA ESPACIO PARA JUGAR', tap: 'TOCA PARA JUGAR', skipK: 'SALTAR · ESPACIO', skipT: 'TOCA PARA SALTAR ▸',
                 earn: 'GANANCIAS · MXN', map: 'MAPA', sndOn: 'SONIDO SÍ', sndOff: 'SONIDO NO', decline: 'Rechazar', accept: 'Aceptar',
                 online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', redLight: '⚠ SEMÁFORO EN ROJO', policeStop: '🚔 POLICÍA · ORILLATE', policeWarn: 'Oficial: multa levantada. Maneja con cuidado.', camHead: 'CÁMARA', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
@@ -3554,6 +3576,7 @@
                 mapHelp: 'ホイールまたは +/− で拡大縮小 · ドラッグで移動 · M で閉じる',
                 touchGas: 'アクセル', touchBrake: 'ブレーキ<br>後退', touchHand: '駐車<br>ブレーキ', touchLeft: '左に曲がる', touchRight: '右に曲がる',
                 mapCredit: '地図 © OpenStreetMap contributors · 建物 © Overture Maps Foundation · 建物の高さはINEGIの5 m標高モデルから算出',
+                satelliteCredit: '2024年のCopernicus Sentinelデータを加工して使用',
                 press: 'スペースキーでプレイ', tap: 'タップしてプレイ', skipK: 'スキップ · SPACE', skipT: 'タップでスキップ ▸',
                 earn: '収入 · MXN', map: 'マップ', sndOn: 'サウンド ON', sndOff: 'サウンド OFF', decline: '拒否', accept: '承諾',
                 online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', redLight: '⚠ 赤信号', policeStop: '🚔 警察 · 停車してください', policeWarn: '警官: 切符を切られました。安全運転で。', camHead: 'フロントカメラ', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
@@ -3993,6 +4016,7 @@
                     car.v *= 0.5;
                 }
             }
+            const startX = car.x, startZ = car.z;
             const nx = car.x + Math.cos(car.th) * dist;
             const nz = car.z - Math.sin(car.th) * dist;
             if (allowed(nx, nz)) {
@@ -4007,7 +4031,22 @@
             } else {
                 car.v = -car.v * 0.25;
             }
-            car.odo += dist;
+            car.odo += Math.sign(dist) * Math.hypot(car.x - startX, car.z - startZ);
+        }
+        function useBattery(distanceKm, hours, dt, v0, v1) {
+            const kmh = 3.6 * Math.abs(v1);
+            const roadKwh = distanceKm * (0.112 + 0.000005 * kmh * kmh);
+            const kineticKwh = (1580 * (v1 * v1 - v0 * v0)) / 7200000;
+            const traction = distanceKm ? Math.max(0, kineticKwh) / 0.88 : 0;
+            const recovered = distanceKm && aSm < -0.5 ? Math.min(Math.max(0, -kineticKwh) * 0.60, 28 * dt / 3600) : 0;
+            const sun = daylight();
+            const cabinKw = 0.48 + 0.90 * sun + 0.14 * (1 - sun);
+            const used = roadKwh + traction + cabinKw * hours - recovered;
+            batt = clamp(batt - (100 * used) / PACK_KWH, 0, 100);
+            if (distanceKm > 0) {
+                const weight = -Math.expm1(-distanceKm / 2);
+                recentKwhKm += (clamp(used / distanceKm, 0.07, 0.55) - recentKwhKm) * weight;
+            }
         }
         let aSm = 0; // smoothed longitudinal acceleration (m/s²)
         let gasP = 0; // accelerator pedal position 0..1
@@ -4052,8 +4091,6 @@
                 aSm = 0;
             }
             v = clamp(v, -8, Math.max(vCap, v > vCap ? Math.max(vCap, car.v - 6 * dt) : vCap));
-            batt = Math.max(0, batt - Math.abs(v) * dt * 0.0105 * (0.7 + 0.3 * Math.max(0, aSm) / 4)); // ORA battery: roughly 9 km per charge in game scale
-            if (aSm < -0.5 && v > 1) batt = Math.min(100, batt + -aSm * v * dt * 0.0006); // regen gives a little back
             if (batt < 20 && !battWarn1) {
                 battWarn1 = true;
                 toast(tr('battLow'));
@@ -4237,18 +4274,25 @@
             const h = dt / n;
             for (let i = 0; i < n; i++) {
                 t += h;
-                tod = mod(tod + h * (mode === 'play' ? SHIFT_RATE : CLOCK_RATE), 24);
                 if (mode === 'play') {
+                    const previousOdo = car.odo, previousSpeed = car.v;
                     driveManual(h);
                     if (!gameOver) {
-                        shiftLeft -= h * SHIFT_RATE;
-                        isCharging = charging(h);
+                        const distanceKm = km(Math.abs(car.odo - previousOdo));
+                        const hours = Math.max(h / 3600, distanceKm / URBAN_KMH);
+                        tod = mod(tod + hours, 24);
+                        shiftLeft -= hours;
+                        isCharging = charging(hours);
+                        if (!isCharging) useBattery(distanceKm, hours, h, previousSpeed, car.v);
                         if (shiftLeft <= 0) endShift();
                         trafficCollide(h);
                         pedCollide();
                         rules(h);
                     }
-                } else driveAuto(h);
+                } else {
+                    tod = mod(tod + h * CLOCK_RATE, 24);
+                    driveAuto(h);
+                }
                 service(h);
             }
             updateTraffic(dt);
@@ -5608,7 +5652,7 @@
             drawGauge(kmh);
             const gearNow = car.v < -0.3 ? 'R' : Math.abs(car.v) < 0.3 && gasP < 0.05 ? 'P' : 'D';
             gearEls.forEach((el) => el.classList.toggle('on', el.dataset.g === gearNow));
-            elDashRange.textContent = `${Math.round(batt * 3.2)} km`;
+            elDashRange.textContent = `${Math.round((batt * PACK_KWH) / (100 * recentKwhKm))} km`;
             elBattBar.style.width = `${Math.round(batt)}%`;
             elBattBar.parentNode.classList.toggle('low', batt < 20);
             elPowerDrive.style.width = `${(clamp(aSm / 4, 0, 1) * 50).toFixed(1)}%`;
@@ -5714,6 +5758,18 @@
             const spin = car.odo / 0.38;
             wheelPivots.forEach((p) => (p.rotation.z = -spin));
             models?.poseVehicle(carGroup, car.odo / 0.35, mode === 'play' ? car.steer || 0 : 0, false);
+            const night = 1 - daylight();
+            const reversing = car.v < -0.12;
+            const braking = mode === 'play' && (reversing ? gasP > 0.1 : brkP > 0.1 || (car.v > 1 && aSm < -1.0));
+            tailLens.emissiveIntensity = braking ? 4 : 0.12 + 2.1 * night;
+            reverseLens.emissiveIntensity = reversing ? 3.5 : 0;
+            const lamps = carGroup.userData.modelState?.lamps;
+            if (lamps?.taillamps) lamps.taillamps.emissiveIntensity = tailLens.emissiveIntensity * 2;
+            if (lamps?.reverselamps) lamps.reverselamps.emissiveIntensity = reverseLens.emissiveIntensity;
+            if (rearLight) {
+                rearLight.color.setHex(reversing ? 0xe9f3ff : 0xff1830);
+                rearLight.intensity = reversing ? 2.8 : (braking ? 1.6 : 0.6) * night;
+            }
             const pulse = Math.sin(t * 4) > 0 ? 1.3 : 0.2;
             blinkers.forEach((b) => (b.emissiveIntensity = pulse));
             passHead.visible = !!pass;
@@ -6687,14 +6743,15 @@
             touchEl.querySelector('[data-k="left"]').setAttribute('aria-label', tr('touchLeft'));
             touchEl.querySelector('[data-k="right"]').setAttribute('aria-label', tr('touchRight'));
             set('.ubr-world-help', tr('mapHelp'));
-            set('.ubr-world-credit', tr('mapCredit'));
+            const imageryCredit = window.applyQroSurfaces ? ' · ' + tr('satelliteCredit') : '';
+            set('.ubr-world-credit', tr('mapCredit') + imageryCredit);
             set('.ubr-mapbtn', `${tr('map')} <kbd>M</kbd>`);
             set('.ubr-decline', `${tr('decline')} <kbd>X</kbd>`);
             set('.ubr-accept', `${tr('accept')} <kbd>Enter</kbd>`);
             set('.ubr-cam-title', tr('camHead'));
             set('.ubr-press .k', tr('press'), titleEl);
             set('.ubr-press .t', tr('tap'), titleEl);
-            set('.ubr-keys', tr('keys'), titleEl);
+            set('.ubr-keys', tr('keys').replace('</small>', imageryCredit + '</small>'), titleEl);
             set('.ubr-skip .k', tr('skipK'), introEl);
             set('.ubr-skip .t', tr('skipT'), introEl);
             elSnd.textContent = sound ? tr('sndOn') : tr('sndOff');

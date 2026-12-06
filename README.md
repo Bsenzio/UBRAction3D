@@ -19,7 +19,9 @@ Touch: on-screen buttons. The interface follows your browser language (EN / ES /
 - Roads and street names: © OpenStreetMap contributors (ODbL). Building footprints: © Overture Maps Foundation (merging OpenStreetMap, Microsoft ML Buildings and Google Open Buildings). Both are processed into `assets/map/`.
 - Lane counts, driveway geometry, traffic islands and tagged building uses: © OpenStreetMap contributors, Geofabrik Mexico extract of 5 December 2026. Building palettes outside the tagged coverage are inferred from the footprint and location.
 - Terrain: INEGI 5 m digital terrain models averaged onto a 40 m grid. SRTM fills gaps.
+- Ground colour contains modified Copernicus Sentinel data 2024. Two Sentinel-2 L2A scenes from March 4 cover Querétaro at 10 m per pixel. The small texture is resampled to 40 m. The road layer combines the local satellite brightness with asphalt grain and mapped lanes.
+- Pavement detail uses the 4 m [Asphalt 04](https://polyhaven.com/a/asphalt_04) photograph by Sergej Majboroda, processed by Jenelle van Heerden (CC0).
 - Building heights: derived by UBR Action from INEGI's 5 m digital surface and terrain models. Uncovered or insufficiently sampled footprints retain their Overture height or deterministic estimate.
-- ORA 03 taxi model created with Meshy. Model provenance and production notes are in `assets/models/README.md`.
+- The ORA 03, traffic and three rigged pedestrian bases were created with Meshy. Ten pedestrian appearances share those rigs. Model provenance and production notes are in `assets/models/README.md`.
 - Character art: AI-generated, owned by the author.
 - Music: streamed from the portfolio site.
