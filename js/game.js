@@ -63,7 +63,7 @@
         const ctx = canvas.getContext('2d');
         let renderer;
         try {
-            renderer = new THREE.WebGLRenderer({ alpha: !!window.UBR_DRIVE, antialias: STANDALONE, powerPreference: STANDALONE ? 'high-performance' : 'low-power' });
+            renderer = new THREE.WebGLRenderer({ antialias: STANDALONE, powerPreference: STANDALONE ? 'high-performance' : 'low-power' });
         } catch (e) {
             canvas.remove();
             return;
@@ -544,7 +544,7 @@
             z: (-(lat - LAT0) * 110574) / SCALE,
         });
         const SPOTS = [
-            { name: 'Acueducto de Querétaro', lat: 20.59483, lng: -100.37505, w: 48, build: buildAqueduct },
+            { name: 'Acueducto de Querétaro', model: 'los-arcos', lat: 20.59483, lng: -100.37505, w: 48, build: buildAqueduct },
             { name: 'Jardín Zenea', lat: 20.59301, lng: -100.39226, w: 26, build: buildKiosk },
             { name: 'Templo de Santa Rosa de Viterbo', lat: 20.58805, lng: -100.39658, w: 22, build: buildChurch },
             { name: 'Casa de la Corregidora', lat: 20.59338, lng: -100.39007, w: 36, build: buildCasa },
@@ -1151,7 +1151,7 @@
             }
         }
         // decode one tile of building footprints: [h*2, nPoints, x0, z0, dx1, dz1, ...] in decimetres
-        function addBuildings(B, tile, styles = []) {
+        function addBuildings(B, tile, styles = [], landmarks = [], roofPlanes) {
             let styleIndex = 0;
             for (let i = 0, record = 0; i < B.length; record++) {
                 const h = B[i] / 2;
@@ -1184,7 +1184,14 @@
                     style = styles[styleIndex + 1];
                     styleIndex += 2;
                 }
+                if (landmarks.includes(record)) continue;
                 const recordData={id,h,pts,cx,cz,tile,style,bounds:footprintBounds(pts)};
+                const roof = roofPlanes?.[record];
+                if (roof) {
+                    recordData.roof = roof;
+                    const length = Math.hypot(roof[0],1,roof[1]);
+                    recordData.roofNormal = [-roof[0]/length,1/length,-roof[1]/length];
+                }
                 ba.push(recordData);
                 indexLot(recordData,true);
                 tile.chunks.add(ck);
@@ -1210,7 +1217,7 @@
                 })
                 .then((j) => {
                     if (bTiles.get(key) !== tile) return;
-                    addBuildings(j.b, tile, j.styles);
+                    addBuildings(j.b, tile, j.styles, j.landmarks, j.roofPlanes);
                     tile.ready = true;
                     // chunks built before the tile arrived must be rebuilt with their buildings
                     for (const ck of [...chunks.keys()]) {
@@ -1245,9 +1252,7 @@
                 bTiles.delete(key);
             }
         }
-        function elevAt(x, z) {
-            const T = TERR;
-            if (!T) return Y0;
+        function sampleElevation(T, x, z) {
             const fx = clamp((x - T.x0) / T.dx, 0, T.cols - 1.001);
             const fz = clamp((z - T.z0) / T.dz, 0, T.rows - 1.001);
             const ix = Math.floor(fx);
@@ -1262,7 +1267,21 @@
             const e = Z[(iz + 1) * c + ix + 1];
             return (a * (1 - tx) + b * tx) * (1 - tz) + (d * (1 - tx) + e * tx) * tz;
         }
+        function elevAt(x, z) {
+            if (!TERR) return Y0;
+            const regional = sampleElevation(TERR, x, z);
+            const fine = TERR.detail;
+            if (!fine) return regional;
+            const dx = x - fine.x0, dz = z - fine.z0;
+            const edge = Math.min(dx, dz, (fine.cols-1)*fine.dx-dx, (fine.rows-1)*fine.dz-dz);
+            if (edge <= 0) return regional;
+            const measured = 1800 + sampleElevation(fine, x, z) / 10;
+            return regional + Math.min(1, edge / 40) * (measured - regional);
+        }
         const terrainY = (x, z) => (elevAt(x, z) - Y0) * EXAG;
+        function roofYAt(b, x, z, fallback) {
+            return b.roof ? b.roof[2] + b.roof[0]*(x-b.cx) + b.roof[1]*(z-b.cz) : fallback;
+        }
         // how much edge k is raised at s metres along it (bridge decks and the ramps that reach them)
         function edgeLiftAt(k, s) {
             const t = clamp(s / elen[k], 0, 1);
@@ -1325,7 +1344,7 @@
             return terrainY(x, z);
         }
         // is (x, z) on the asphalt of any street (side streets included) or within m metres of it?
-        function onAsphalt(x, z, m = 0.5) {
+        function onAsphalt(x, z, m = 0.5, groundOnly = false) {
             const radius = maxRoadHalfWidth + m;
             const c0x = Math.floor((x - radius) / CELL);
             const c1x = Math.floor((x + radius) / CELL);
@@ -1337,7 +1356,7 @@
                     if (!arr) continue;
                     for (let i = 0; i < arr.length; i += 2) {
                         const k = arr[i];
-                        if (eflag[k] & 2) continue;
+                        if ((eflag[k] & 2) || (groundOnly && liftedEdge[k])) continue;
                         const j = arr[i + 1];
                         const p = epts[k];
                         const sx = p[2 * j];
@@ -1756,6 +1775,16 @@
                 sp.parkZ = s2.pz + n2z * Math.min(hw2 * 0.55, 2.6);
                 sp.doorX = s2.px + n2x * (hw2 + WALK_W[ecls[s2.k]] * 0.7);
                 sp.doorZ = s2.pz + n2z * (hw2 + WALK_W[ecls[s2.k]] * 0.7);
+                if (models && sp.model) {
+                    const landmark = new THREE.Group();
+                    landmark.userData.obstacles = [];
+                    scene.add(landmark);
+                    models.placeScenery(landmark, sp.model, 0, 0, 0, 0, model => {
+                        for (const pier of model.userData.piers || []) indexObstacle(pier, landmark);
+                    });
+                    sp.group = landmark;
+                    return;
+                }
                 const g = sp.build(rng);
                 g.rotation.y = Math.atan2(-nx, -nz);
                 g.position.set(s.px, terrainY(s.px, s.pz), s.pz);
@@ -1790,7 +1819,6 @@
                     if (placed) break;
                 }
                 g.visible=placed;
-                if (window.UBR_DRIVE) g.traverse(node => { if (node.isMesh) node.layers.set(1); });
                 scene.add(g);
                 sp.group = g;
                 if (placed) keepOut.push({ x: g.position.x + nx * 18, z: g.position.z + nz * 18, r: Math.max(sp.w / 2, 18) + 12 });
@@ -1852,8 +1880,8 @@
             roughness: 0.9,
         });
         facadeFronts.push(bldWallMat);
-        const facadeAtlas = window.createQroFacades?.(THREE, bldWallMat);
         const bldRoofMat = mat('#262c3c');
+        const facadeAtlas = window.createQroFacades?.(THREE, bldWallMat, bldRoofMat);
         if (facadeAtlas) bldRoofMat.map = facadeAtlas.roof;
         // speed limits by OSM road class (km/h)
         const LIMIT = [100, 80, 60, 50, 50, 40, 40, 30];
@@ -2040,7 +2068,7 @@
                     indexObstacle(corners, group);
                     const kind = rng() < .5 ? 'puesto_pastor' : 'puesto_guisado';
                     group.userData.vendor = { x, z, kind };
-                    models.placeStand(group, kind, x, y + .06, z, -Math.atan2(tz, tx));
+                    models.placeScenery(group, kind, x, y + .06, z, -Math.atan2(tz, tx));
                     return;
                 }
             }
@@ -2429,7 +2457,10 @@
             const z0 = cz * CH;
             // ---- terrain
             {
-                let step = 8;
+                const detail = TERR?.detail;
+                const fine = detail && x0+CH > detail.x0 && z0+CH > detail.z0 &&
+                    x0 < detail.x0+(detail.cols-1)*detail.dx && z0 < detail.z0+(detail.rows-1)*detail.dz;
+                let step = fine ? 4 : 8;
                 for (let dx = 0; dx < CH / CELL; dx++) for (let dz = 0; dz < CH / CELL; dz++) {
                     if (trenchSegments.has(cellKey(cx * CH / CELL + dx, cz * CH / CELL + dz))) step = 2;
                 }
@@ -2441,7 +2472,10 @@
                 for (let i = 0; i <= n; i++) {
                     for (let j = 0; j <= n; j++) {
                         const x = x0 + i * S, z = z0 + j * S;
-                        a.p.push(x, groundHeight(x, z), z);
+                        // Leave a shallow bed beneath the surveyed carriageway. The road
+                        // ribbon spans its width, whereas the ground resolves interior bumps.
+                        const bed = fine && onAsphalt(x, z, 0.5, true) ? 0.65 : 0;
+                        a.p.push(x, groundHeight(x, z) - bed, z);
                         const nx = terrainY(x - 1.5, z) - terrainY(x + 1.5, z);
                         const nz = terrainY(x, z - 1.5) - terrainY(x, z + 1.5);
                         const length = Math.hypot(nx, 3, nz);
@@ -2453,8 +2487,8 @@
                 }
                 const ground = accGeo(a, false);
                 ground.setIndex(indices);
+                grp.userData.groundPositions = ground.attributes.position.array;
                 const groundTile = new THREE.Mesh(ground, groundMat);
-                if (window.UBR_DRIVE) groundTile.layers.set(1);
                 grp.add(groundTile);
             }
             // ---- roads, sidewalks, lane dashes, lamps and trees
@@ -2507,7 +2541,7 @@
                 const cls = ecls[k];
                 const hw = edgeWidth(k) / 2;
                 const sw = WALK_W[cls];
-                const pieces = Math.max(1, Math.ceil(L / 10));
+                const pieces = Math.max(1, Math.ceil(L / Math.min(10, grp.userData.groundStep * 2)));
                 const lifted = liftedEdge[k] === 1;
                 const onDeck = ebr[k] > 0 || !!surfaceDeck[k];
                 const yRoad = 0.12 + (7 - cls) * 0.012; // bigger streets sit a hair above smaller ones where they cross: no flicker
@@ -2853,7 +2887,7 @@
                     const cr = (pts[2 * q1] - pts[2 * q]) * (pts[2 * q2 + 1] - pts[2 * q1 + 1]) - (pts[2 * q1 + 1] - pts[2 * q + 1]) * (pts[2 * q2] - pts[2 * q1]);
                     if (cr * sg < -1e-3) convex = false;
                 }
-                const pitched = facadeAtlas && convex && np === 4 && b.h < 10 && Math.abs(area2) < 640 &&
+                const pitched = !b.roof && facadeAtlas && convex && np === 4 && b.h < 10 && Math.abs(area2) < 640 &&
                     !(b.style > 0) && b.id % 5 === 0;
                 const roofRise = pitched ? Math.min(1.6, b.h * 0.22) : 0;
                 const hTot = b.h - roofRise + (maxY - minY) + 0.5;
@@ -2871,8 +2905,9 @@
                     const nz = (-sg * (bx0 - ax0)) / len;
                     const A0 = [ax0, baseY, az0, uoff, 0, AO0];
                     const B0 = [bx0, baseY, bz0, uoff + len, 0, AO0];
-                    const A1 = [ax0, top, az0, uoff, hTot, 1];
-                    const B1 = [bx0, top, bz0, uoff + len, hTot, 1];
+                    const ay = roofYAt(b, ax0, az0, top), by = roofYAt(b, bx0, bz0, top);
+                    const A1 = [ax0, ay, az0, uoff, ay-baseY, 1];
+                    const B1 = [bx0, by, bz0, uoff + len, by-baseY, 1];
                     uoff += len;
                     const tris = sg > 0 ? [[A0, B1, B0], [A0, A1, B1]] : [[A0, B0, B1], [A0, B1, A1]];
                     for (const tr3 of tris) {
@@ -2888,8 +2923,9 @@
                     for (let q = 1; q < np - 1; q++) {
                         const order = sg < 0 ? [0, q, q + 1] : [0, q + 1, q];
                         for (const vi of order) {
-                            caps.p.push(pts[2 * vi], top, pts[2 * vi + 1]);
-                            caps.n.push(0, 1, 0);
+                            const x = pts[2*vi], z = pts[2*vi+1];
+                            caps.p.push(x, roofYAt(b,x,z,top), z);
+                            if (b.roofNormal) caps.n.push(...b.roofNormal); else caps.n.push(0,1,0);
                         }
                     }
                 } else {
@@ -2897,8 +2933,9 @@
                     const contour = Array.from({ length: np }, (_, i) => new THREE.Vector2(pts[2 * i], -pts[2 * i + 1]));
                     for (const triangle of THREE.ShapeUtils.triangulateShape(contour, [])) {
                         for (const vi of triangle) {
-                            caps.p.push(pts[2 * vi], top, pts[2 * vi + 1]);
-                            caps.n.push(0, 1, 0);
+                            const x = pts[2*vi], z = pts[2*vi+1];
+                            caps.p.push(x, roofYAt(b,x,z,top), z);
+                            if (b.roofNormal) caps.n.push(...b.roofNormal); else caps.n.push(0,1,0);
                         }
                     }
                 }
@@ -2958,7 +2995,7 @@
                             caps.n.push(nrm[0] / nl, nrm[1] / nl, nrm[2] / nl);
                         }
                     }
-                } else if (area > 450 && b.h > 7) {
+                } else if (!b.roof && area > 450 && b.h > 7) {
                     const r1 = ((Math.abs(Math.floor(b.cx * 3.7 + b.cz * 1.3)) * 2654435761) % 1000) / 1000;
                     emitBox(walls, caps, b.cx + (r1 - 0.5) * 6, b.cz + (0.5 - r1) * 5, 3 + r1 * 2, 2.6, r1 * 3, topY, 1.4 + r1, [0.45, 0.47, 0.5]);
                 }
@@ -3068,7 +3105,6 @@
                 grp.add(tr, cr);
             }
             scene.add(grp);
-            if (window.UBR_DRIVE) grp.traverse(node => { if (node.isMesh || node.isLine) node.layers.set(1); });
             placeTacoStand(grp, segs, x0, z0, lamps, signs, trees, rng);
             if (followSun) grp.traverse((mesh) => {
                 if (!mesh.isMesh) return;
@@ -3099,7 +3135,7 @@
             chunks.delete(key);
         }
         // keep the 3x3 chunks around the car built; unload the far ones
-        const distantCity = window.createQroDistantCity?.(THREE, scene, CH, terrainY, roadMat, bldWallMat, bldRoofMat, WALL_COLORS, clearBuilding);
+        const distantCity = window.createQroDistantCity?.(THREE, scene, CH, terrainY, roadMat, bldWallMat, bldRoofMat, WALL_COLORS, clearBuilding, roofYAt);
         function updateChunks(budget) {
             const focus = driverView?.footPosition || car;
             const cx = Math.floor(focus.x / CH);
@@ -4429,8 +4465,6 @@
             ['Digital Selection', 'digital-selection'], ['Deep Space Menu', 'deep-space-menu'], ['CBGT', 'cbgt'], ['Nara Adventure', 'nara-adventure'],
             ['WAMV', 'wamv'], ['Almighty Nakagawa', 'almighty-nakagawa'], ['Ashita ga Kawaru', 'ashita-ga-kawaru'], ['Menu de Dieu', 'menu-de-dieu'],
         ];
-        // the songs live on the portfolio site; this standalone game plays them from there
-        const AUDIO_BASE = STANDALONE ? 'https://bsenzio-savinob.com/assets/audio/music/' : 'assets/audio/music/';
         const radioEl = new Audio();
         radioEl.preload = 'none';
         let radioOn = false;
@@ -4455,7 +4489,7 @@
                 if (a !== radioEl) a.pause(); // the site's background music hands over to the car radio
             });
             window.dispatchEvent(new Event('portfolio:silence')); // ...and so does the site jukebox
-            radioEl.src = `${AUDIO_BASE}${RADIO[radioIdx][1]}.mp3`;
+            radioEl.src = `assets/audio/music/${RADIO[radioIdx][1]}.mp3`;
             radioEl.volume = 0.5 * radioVol;
             radioEl.play().catch(() => {
                 radioOn = false;
@@ -5646,9 +5680,7 @@
                 ['./index.html?drive&shift=morning', { es: 'Local · Mañana', en: 'Local · Morning', ja: 'ローカル・朝' }],
                 ['./index.html?drive&shift=afternoon', { es: 'Local · Tarde', en: 'Local · Afternoon', ja: 'ローカル・午後' }],
                 ['./index.html?drive&shift=evening', { es: 'Local · Noche', en: 'Local · Evening', ja: 'ローカル・夜' }],
-                ['./fotorealista.html?drive', { es: 'Streaming · Los Arcos', en: 'Streaming · Los Arcos', ja: 'ストリーミング・ロスアルコス' }],
                 ['./catalogo.html', { es: 'Catálogo 3D', en: '3D catalog', ja: '3Dカタログ' }],
-                ['./fotorealista.html', { es: 'Querétaro fotorrealista', en: 'Photorealistic Querétaro', ja: 'ケレタロの3D実写地図' }],
             ]) {
                 const link = document.createElement('a');
                 link.href = href;
@@ -6701,9 +6733,15 @@
             const step = chunk?.userData.groundStep || (trenchSegments.has(cellKey(cellX, cellZ)) ? 2 : 8);
             const ax = Math.floor(x / step) * step, az = Math.floor(z / step) * step;
             const u = (x - ax) / step, v = (z - az) / step;
-            const A = groundHeight(ax, az), C = groundHeight(ax + step, az + step);
-            const h = u >= v ? A * (1 - u) + groundHeight(ax + step, az) * (u - v) + C * v
-                : A * (1 - v) + groundHeight(ax, az + step) * (v - u) + C * u;
+            const ground = chunk?.userData.groundPositions;
+            const stride = CH / step + 1;
+            const i = (ax - Math.floor(x / CH) * CH) / step;
+            const j = (az - Math.floor(z / CH) * CH) / step;
+            const index = (i * stride + j) * 3 + 1;
+            const A = ground ? ground[index] : groundHeight(ax, az);
+            const C = ground ? ground[index + (stride + 1) * 3] : groundHeight(ax + step, az + step);
+            const h = u >= v ? A * (1 - u) + (ground ? ground[index + 3 * stride] : groundHeight(ax + step, az)) * (u - v) + C * v
+                : A * (1 - v) + (ground ? ground[index + 3] : groundHeight(ax, az + step)) * (v - u) + C * u;
             const expected = terrainY(x, z) + (level || 0) + 0.18;
             const surface = floorMesh.height(x, z, expected, h);
             return !requireMesh && level !== undefined && Math.abs(surface - expected) > 1.1 ? expected : surface;
@@ -6837,8 +6875,7 @@
             const fx = Math.cos(camTh);
             const fz = -Math.sin(camTh);
             const sway = mode === 'play' ? 0 : Math.sin(t * 0.07) * 6;
-            const chaseDistance = window.UBR_DRIVE ? 20 : 13;
-            camera.position.set(car.x - fx * chaseDistance - fz * sway, car.y + (window.UBR_DRIVE ? 9 : 4.1), car.z - fz * chaseDistance + fx * sway);
+            camera.position.set(car.x - fx * 13 - fz * sway, car.y + 4.1, car.z - fz * 13 + fx * sway);
             camera.lookAt(car.x + fx * 2.4, car.y + 0.6, car.z + fz * 2.4);
             driverView?.pose(mode === 'play', t);
             sky.position.set(camera.position.x, car.y, camera.position.z);
@@ -7368,6 +7405,7 @@
             }
         }
         function playIntroYoutube() {
+            if (STANDALONE) { endIntro(); return; }
             introMode = 'youtube';
             introEl.classList.add('yt');
             cancelAnimationFrame(introRaf);
@@ -7480,8 +7518,6 @@
             titleEl.hidden = true;
             showIntro();
         }
-        // Streaming changes the view only. Floor contact, collisions and shift state use the local game world.
-        const driveCamera = window.UBR_DRIVE;
         driverView = window.createUbrDriver?.({
             THREE, scene, camera, hud, car, carGroup, models, career, saveCareer, gameLang, insideBuilding,
             renderedFloor: (x,z,height) => renderedFloor(x,z,height-terrainY(x,z)-.18,true),
@@ -7489,29 +7525,6 @@
             casino: SPOTS.find(s => s.name.startsWith('Winland')),
             vendors: () => Array.from(chunks.values(), chunk => chunk.userData.vendor).filter(Boolean),
         });
-        const driveDirection = new THREE.Vector3();
-        let streamedView = null, localFar;
-        function renderDrivingScene() {
-            if (driveCamera) {
-                localFar ??= camera.far;
-                camera.getWorldDirection(driveDirection);
-                const pos = camera.position;
-                const streamed = driveCamera(LAT0 - pos.z * SCALE / 110574, LNG0 + pos.x * SCALE / GEO_X,
-                    Y0 + pos.y / EXAG, driveDirection, camera.fov, camera.aspect, daylight(), mapOpen,
-                    LAT0-car.z*SCALE/110574, LNG0+car.x*SCALE/GEO_X, Y0+(car.y-.2)/EXAG, refRel, tod);
-                if (streamed !== streamedView) {
-                    streamedView = streamed;
-                    if (streamed) camera.layers.disable(1); else camera.layers.enable(1);
-                    camera.far = streamed ? 95 : localFar;
-                    camera.updateProjectionMatrix();
-                    document.documentElement.classList.toggle('ubr-driving', streamed);
-                }
-            }
-            const background = scene.background;
-            if (streamedView) scene.background = null;
-            try { renderer.render(scene, camera); }
-            finally { scene.background = background; }
-        }
         function beginGame() {
             mode = 'play';
             {
@@ -7584,7 +7597,7 @@
                 hud.hidden = true;
             }
             try {
-                if (on && !window.UBR_DRIVE && !document.fullscreenElement && navigator.userActivation?.isActive !== false && document.documentElement.requestFullscreen) {
+                if (on && !document.fullscreenElement && navigator.userActivation?.isActive !== false && document.documentElement.requestFullscreen) {
                     document.documentElement.requestFullscreen().catch(() => {});
                 } else if (!on && document.fullscreenElement) {
                     document.exitFullscreen().catch(() => {});
@@ -7690,7 +7703,7 @@
                     updateHud();
                     lastHudMs = now;
                 }
-                renderDrivingScene();
+                renderer.render(scene, camera);
                 return;
             }
             updateClip();

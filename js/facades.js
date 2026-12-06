@@ -1,5 +1,5 @@
 // Repeating two-storey bays share one colour atlas and one night-light mask.
-window.createQroFacades = function (THREE, material) {
+window.createQroFacades = function (THREE, material, roofMaterial) {
     const size = 128;
     const makeCanvas = () => Object.assign(document.createElement('canvas'), { width: size * 8, height: size });
     const paint = makeCanvas();
@@ -100,18 +100,29 @@ window.createQroFacades = function (THREE, material) {
             );
         }
     };
-    const roof = makeCanvas();
-    roof.width = roof.height = size;
-    const r = roof.getContext('2d');
-    r.fillStyle = '#c8c3bc';
-    r.fillRect(0, 0, size, size);
-    for (let y = 0; y < size; y += 32) {
-        r.fillStyle = '#b1aaa2';
-        r.fillRect(0, y, size, 1);
-        r.fillRect(y % 64, y, 1, 32);
+    const loader = new THREE.TextureLoader();
+    const roofMap = loader.load('assets/map/walk-concrete.webp');
+    const tiles = loader.load('assets/map/clay-roof-02.webp');
+    for (const map of [roofMap, tiles]) {
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.anisotropy = 4;
     }
-    const roofMap = new THREE.CanvasTexture(roof);
-    roofMap.wrapS = roofMap.wrapT = THREE.RepeatWrapping;
+    // The roof buffers carry world-space positions even on distant buildings.
+    // Project materials in metres so adjoining triangles and city chunks meet.
+    roofMaterial.onBeforeCompile = shader => {
+        shader.uniforms.clayTiles = { value: tiles };
+        shader.vertexShader = 'varying vec3 roofPosition;\n' + shader.vertexShader.replace(
+            '#include <begin_vertex>', '#include <begin_vertex>\n roofPosition = position;');
+        shader.fragmentShader = 'varying vec3 roofPosition; uniform sampler2D clayTiles;\n' + shader.fragmentShader.replace(
+            '#include <map_fragment>', `vec3 face = normalize(cross(dFdx(roofPosition), dFdy(roofPosition)));
+            if (abs(face.y) < 0.99 && abs(face.y) > 0.2) {
+                vec2 slope = normalize(face.xz) * sign(face.y);
+                vec2 uv = vec2(dot(roofPosition.xz, vec2(slope.y, -slope.x)), dot(roofPosition.xz, slope));
+                diffuseColor.rgb *= mapTexelToLinear(texture2D(clayTiles, uv / 3.0)).rgb;
+            } else {
+                diffuseColor.rgb *= mapTexelToLinear(texture2D(map, roofPosition.xz / 2.0)).rgb;
+            }`);
+    };
     return { wall: material.map, roof: roofMap };
 };
 

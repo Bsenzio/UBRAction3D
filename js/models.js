@@ -325,7 +325,7 @@ window.createQroModels = function (THREE, loadScript) {
         const choices = fleet[type];
         return choices && choices[index % choices.length];
     }
-    function placeStand(group, name, x, y, z, angle) {
+    function placeScenery(group, name, x, y, z, angle, onReady) {
         source(name).then((gltf) => {
             if (!group.parent) return;
             const stand = gltf.scene.clone(true);
@@ -338,7 +338,8 @@ window.createQroModels = function (THREE, loadScript) {
                 node.castShadow = node.receiveShadow = true;
             });
             group.add(stand);
+            onReady?.(stand);
         }).catch((error) => console.warn('UBR could not load ' + name, error.message));
     }
-    return { attach, queue, poseVehicle, posePerson, vehicleVariant, variantCount, placeStand, streetPeople };
+    return { attach, queue, poseVehicle, posePerson, vehicleVariant, variantCount, placeScenery, streetPeople };
 };

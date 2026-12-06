@@ -8,9 +8,7 @@ traffic rules, the pedestrians and the battery of your GWM ORA 03.
 
 [Explore the vehicles, people and taco stands in the 3D catalog](catalogo.html)
 
-[Explore Querétaro with Google Photorealistic 3D Tiles](fotorealista.html). The viewer opens at Los Arcos and streams the area you visit. Use a browser key restricted to the Map Tiles API and the viewer's origin. The key is held in memory for the current visit.
-
-[Drive the ORA at Los Arcos with Google scenery](fotorealista.html?drive) or [start a free local shift](index.html?drive). Google streams the streets and surrounding buildings when detailed coverage loads. The game draws the ORA, traffic, pedestrians and interactive stalls. Switching to local scenery continues the shift in place. The default local game includes its Three.js runtime, models, road network, terrain and scanned plaster. Radio streams require internet.
+[Drive at Los Arcos](index.html?drive). The standalone game includes the entire regional road and building dataset, local textures, the ORA, radio tracks and terrain. Los Arcos uses a 5 m INEGI ground survey and a textured 74-arch local reconstruction on its mapped alignment. Serve this directory on localhost to play offline.
 
 V switches between cockpit and exterior views. Stop and press F to leave the ORA or return at the driver's door. Walk with WASD and use E to find food stalls and the practice card game at Plaza Constituyentes. Completed passenger and parcel jobs fund an in-game MXN wallet. The player's profile and recent reviews stay in this browser. The [playable UBR Action avatar](catalogo.html#ubraction) has the original blog mesh and cap logo. [Plastered Wall 04, CC0](https://polyhaven.com/a/plastered_wall_04)
 
@@ -26,7 +24,8 @@ Touch: on-screen buttons. The interface follows your browser language (EN / ES /
 ## Data and credits
 - Roads and street names: © OpenStreetMap contributors (ODbL). Building footprints: © Overture Maps Foundation (merging OpenStreetMap, Microsoft ML Buildings and Google Open Buildings). Both are processed into `assets/map/`.
 - Lane counts, driveway geometry, traffic islands and tagged building uses: © OpenStreetMap contributors, Geofabrik Mexico extract of 5 December 2026. Building palettes outside the tagged coverage are inferred from the footprint and location.
-- Terrain: INEGI 5 m digital terrain models averaged onto a 40 m grid. SRTM fills gaps.
+- [INEGI terrain and surface data](https://www.inegi.org.mx/temas/relieve/continental/) supply the 5 m terrain around Los Arcos and 336 locally fitted roof planes. The regional terrain uses a 40 m grid, with SRTM in gaps.
+- The aqueduct follows its [OpenStreetMap axis](https://www.openstreetmap.org/way/1192148660) with 74 reconstructed spans based on [INAH monument records](https://lugares.inah.gob.mx/es/node/6144). Its masonry uses [Red Sandstone Wall](https://polyhaven.com/a/red_sandstone_wall). Pitched roofs use [Clay Roof Tiles 02](https://polyhaven.com/a/clay_roof_tiles_02). These CC0 materials represent surface types.
 - Street trees and neighbourhood wiring context use the same OpenStreetMap extract. Pole placement and species assignments are simulated. The game reserves the mapped street and its sidewalk before placing buildings, trunks, posts or stands. Bridge elevations and underpass grades are estimates.
 - Ground colour contains modified Copernicus Sentinel data 2024. Two Sentinel-2 L2A scenes from March 4 cover Querétaro at 10 m per pixel. The small texture is resampled to 40 m. The road layer combines the local satellite brightness with asphalt grain and mapped lanes.
 - Sidewalks use the two-metre [Concrete Floor 01](https://polyhaven.com/a/concrete_floor_01) scan by Rob Tuytel. The sky uses [Rustig Koppie (Pure Sky)](https://polyhaven.com/a/rustig_koppie_puresky) by Greg Zaal and Jarod Guest. Both are CC0. The sky photograph illustrates the weather, and the hills follow the local elevation model.
@@ -34,4 +33,4 @@ Touch: on-screen buttons. The interface follows your browser language (EN / ES /
 - Building heights: derived by UBR Action from INEGI's 5 m digital surface and terrain models. Uncovered or insufficiently sampled footprints retain their Overture height or deterministic estimate.
 - The ORA 03 and 44 traffic appearances include UTEP, San José Transportes, QroBús, the Cadereyta regional service, highway freight and a LaTira QRO S.A. patrol sedan. Seventy pedestrian appearances use fifteen animated Meshy rigs. Ten of the characters have five outfits each, selectable in the catalog and worn on the streets. Two taco stalls can appear beside city streets. Model provenance is in `assets/models/README.md`.
 - Character art: AI-generated, owned by the author.
-- Music: streamed from the portfolio site.
+- Music: the ten in-game radio tracks are packaged locally.

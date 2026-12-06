@@ -197,7 +197,6 @@ window.addQroRelief = function (THREE, scene, camera, terrain, height) {
             geometry.setIndex(indices);
             geometry.computeVertexNormals();
             const relief = new THREE.Mesh(geometry, material);
-            if (window.UBR_DRIVE) relief.layers.set(1);
             relief.renderOrder = -10;
             scene.add(relief);
         }
@@ -316,7 +315,6 @@ window.createQroSky = function (THREE, scene) {
         }),
     );
     sky.frustumCulled = false;
-    if (window.UBR_DRIVE) sky.layers.set(1);
     sky.renderOrder = -100;
     scene.add(sky);
     new THREE.TextureLoader().load('assets/map/day-sky.webp', (texture) => {
@@ -341,7 +339,7 @@ window.createQroSky = function (THREE, scene) {
 };
 
 // Keep mapped outlines and road ribbons visible beyond the nine fully detailed driving chunks.
-window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, masonry, roofMat, palette, clearBuilding) {
+window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, masonry, roofMat, palette, clearBuilding, roofYAt) {
     for (const material of [masonry,roofMat]) {
         const originalShader = material.onBeforeCompile.bind(material);
         const originalKey = material.customProgramCacheKey();
@@ -406,8 +404,8 @@ window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, 
             const roof = THREE.ShapeUtils.triangulateShape(ring, []);
             for (const face of roof)
                 for (const i of face.reverse()) {
-                    caps.p.push(ring[i].x, top, ring[i].y);
-                    caps.n.push(0, 1, 0);
+                    caps.p.push(ring[i].x, roofYAt(b,ring[i].x,ring[i].y,top), ring[i].y);
+                    if (b.roofNormal) caps.n.push(...b.roofNormal); else caps.n.push(0,1,0);
                 }
             for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
                 const a = ring[j],
@@ -419,10 +417,10 @@ window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, 
                 const verts = [
                     [a, base],
                     [c, base],
-                    [c, top],
+                    [c, roofYAt(b,c.x,c.y,top)],
                     [a, base],
-                    [c, top],
-                    [a, top],
+                    [c, roofYAt(b,c.x,c.y,top)],
+                    [a, roofYAt(b,a.x,a.y,top)],
                 ];
                 if (sign > 0) verts.reverse();
                 for (const [v, h] of verts) {
@@ -494,7 +492,6 @@ window.createQroDistantCity = function (THREE, scene, size, elevation, roadMat, 
                             geo.setAttribute('facadeStyle', new THREE.Uint8BufferAttribute(styles, 1));
                         if (geo) g.add(new THREE.Mesh(geo, mat));
                     }
-                    if (window.UBR_DRIVE) g.traverse(object => object.layers.set(1));
                     scene.add(g);
                     visible.set(key, g);
                     if (--budget === 0) return;
