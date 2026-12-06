@@ -1350,3 +1350,33 @@ html.ascii-touch .ubr-modes {
         flex-direction: row;
     }
 }
+/* the deck of cards must be clickable (the HUD layer ignores the pointer) */
+.ubr-deck,
+.ubr-deck .ubr-cam,
+.ubr-deck button {
+    pointer-events: auto;
+}
+.ubr-deck .ubr-cam-head {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+}
+.ubr-pn-dots {
+    display: none;
+}
+.ubr-swap {
+    height: 18px;
+    padding: 0 7px;
+    border: 1px solid #8debdc;
+    border-radius: 9px;
+    background: #12303a;
+    color: #c5f7ee;
+    font:
+        700 10px/1 'DM Sans',
+        sans-serif;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.ubr-swap:hover {
+    background: #8debdc;
+    color: #081521;
+}

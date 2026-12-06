@@ -757,6 +757,51 @@
             bTiles.clear();
             TERR = terr;
             TERR.z = Int16Array.from(terr.z);
+            // underpasses ("pasos a desnivel"): a short tunnel=yes road that runs beneath another road is brought back to the
+            // surface and drivable, and the road that crosses over it is raised as a bridge (so you pass below it)
+            {
+                const segCross = (ax, az, bx, bz, cx, cz, dx, dz) => {
+                    const d1x = bx - ax;
+                    const d1z = bz - az;
+                    const d2x = dx - cx;
+                    const d2z = dz - cz;
+                    const den = d1x * d2z - d1z * d2x;
+                    if (Math.abs(den) < 1e-9) return false;
+                    const t = ((cx - ax) * d2z - (cz - az) * d2x) / den;
+                    const u = ((cx - ax) * d1z - (cz - az) * d1x) / den;
+                    return t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98;
+                };
+                for (let k = 0; k < ne; k++) {
+                    if (!(eflag[k] & 2) || ecls[k] > 6 || elen[k] > 450 || elen[k] < 12) continue;
+                    const p = epts[k];
+                    const found = new Set();
+                    for (let j = 0; j + 1 < p.length / 2; j++) {
+                        const x0 = p[2 * j];
+                        const z0 = p[2 * j + 1];
+                        const x1 = p[2 * j + 2];
+                        const z1 = p[2 * j + 3];
+                        for (let cx = Math.floor(Math.min(x0, x1) / CELL); cx <= Math.floor(Math.max(x0, x1) / CELL); cx++) {
+                            for (let cz = Math.floor(Math.min(z0, z1) / CELL); cz <= Math.floor(Math.max(z0, z1) / CELL); cz++) {
+                                const arr = cellMap.get(cellKey(cx, cz));
+                                if (!arr) continue;
+                                for (let i = 0; i < arr.length; i += 2) {
+                                    const m = arr[i];
+                                    if (m === k || eflag[m] & 2 || ecls[m] > 5 || found.has(m)) continue;
+                                    if (ea[m] === ea[k] || ea[m] === eb[k] || eb[m] === ea[k] || eb[m] === eb[k]) continue;
+                                    const jj = arr[i + 1];
+                                    const q = epts[m];
+                                    if (segCross(x0, z0, x1, z1, q[2 * jj], q[2 * jj + 1], q[2 * jj + 2], q[2 * jj + 3])) found.add(m);
+                                }
+                            }
+                        }
+                    }
+                    const over = [...found].filter((m) => elen[m] >= 20 && elen[m] <= 400);
+                    if (over.length) {
+                        eflag[k] &= ~2; // the lower road is a normal road again
+                        for (const m of over) eflag[m] |= 1; // the road above it is the bridge
+                    }
+                }
+            }
             // bridges: edges tagged bridge=* form chains (a viaduct is often split in several edges). A chain at least 26 m
             // long becomes ONE flat deck, high enough to drive under it. The streets that meet its ends climb to it on a
             // gentle ramp (about 100 m long), so the road never steps or jumps.
@@ -1729,8 +1774,8 @@
                         band(edges, px0, pz0, px1, pz1, -hw, -hw + 0.18, yRoad + 0.03, k, s0, s1);
                         band(edges, px0, pz0, px1, pz1, hw - 0.18, hw, yRoad + 0.03, k, s0, s1);
                     }
-                    if (lifted && edgeLiftAt(k, sm) > 0.25) {
-                        // sides that close the gap between a raised road (deck or ramp) and the ground
+                    if (lifted && !onDeck && edgeLiftAt(k, sm) > 0.25) {
+                        // sides that close the gap between a ramp and the ground
                         for (const sd of [-1, 1]) {
                             const o = sd * (hw + sw);
                             const xa = px0 + nxx * o;
@@ -1743,29 +1788,66 @@
                             skirt(RA, xb, zb, yb, terrainY(xb, zb) - 0.3, xa, za, ya, terrainY(xa, za) - 0.3, -nxx * sd, -nzz * sd);
                         }
                     }
-                    if (onDeck && q % 2 === 0) {
-                        // concrete piers beside the carriageway (never on the street that passes underneath)
-                        for (const sd of [-1, 1]) {
-                            const o = sd * (hw + sw + 0.9);
-                            const mx = (px0 + px1) / 2 + nxx * o;
-                            const mz = (pz0 + pz1) / 2 + nzz * o;
-                            if (roadBelow(mx, mz)) continue;
-                            const top = edgeY(k, sm, mx, mz) - 0.05;
-                            const bot = terrainY(mx, mz) - 0.4;
-                            if (top - bot < 1.2) continue;
-                            const th = 0.7;
-                            const wd = 0.6;
-                            const C4 = [
-                                [mx - ux * th - uz * wd, mz - uz * th + ux * wd],
-                                [mx + ux * th - uz * wd, mz + uz * th + ux * wd],
-                                [mx + ux * th + uz * wd, mz + uz * th - ux * wd],
-                                [mx - ux * th + uz * wd, mz - uz * th - ux * wd],
-                            ];
-                            for (let f = 0; f < 4; f++) {
-                                const A = C4[f];
-                                const B = C4[(f + 1) % 4];
-                                const nl = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
-                                skirt(deckRoad, A[0], A[1], top, bot, B[0], B[1], top, bot, (B[1] - A[1]) / nl, -(B[0] - A[0]) / nl);
+                    if (onDeck) {
+                        // the deck is a slab with a fascia and an underside; between the piers the side walls are arched,
+                        // so you can see (and drive) through the openings
+                        const SLAB = 1.0;
+                        const SPAN = 20;
+                        const RISE = 2.2;
+                        const half = hw + sw;
+                        band(RA, px0, pz0, px1, pz1, -half, half, -SLAB, k, s0, s1); // soffit
+                        const SUB = 4;
+                        for (let sb = 0; sb < SUB; sb++) {
+                            const f0 = sb / SUB;
+                            const f1 = (sb + 1) / SUB;
+                            const sa = s0 + (s1 - s0) * f0;
+                            const sbb = s0 + (s1 - s0) * f1;
+                            const ua = (((sa % SPAN) + SPAN) % SPAN) / SPAN;
+                            let ub = (((sbb % SPAN) + SPAN) % SPAN) / SPAN;
+                            if (ub < ua) ub = 1;
+                            const archDrop = (u) => RISE * (1 - Math.pow(Math.sin(Math.PI * u), 0.7)); // wall thickness under the deck
+                            for (const sd of [-1, 1]) {
+                                const o = sd * half;
+                                const xa = px0 + (px1 - px0) * f0 + nxx * o;
+                                const za = pz0 + (pz1 - pz0) * f0 + nzz * o;
+                                const xb = px0 + (px1 - px0) * f1 + nxx * o;
+                                const zb = pz0 + (pz1 - pz0) * f1 + nzz * o;
+                                const yta = edgeY(k, sa, xa, za) + 0.08;
+                                const ytb = edgeY(k, sbb, xb, zb) + 0.08;
+                                const yba = edgeY(k, sa, xa, za) - SLAB - archDrop(ua);
+                                const ybb = edgeY(k, sbb, xb, zb) - SLAB - archDrop(ub);
+                                skirt(deckRoad, xa, za, yta, yba, xb, zb, ytb, ybb, nxx * sd, nzz * sd);
+                                skirt(deckRoad, xb, zb, ytb, ybb, xa, za, yta, yba, -nxx * sd, -nzz * sd);
+                            }
+                        }
+                        // a pier every 20 m, flush with the wall, only where no street passes underneath
+                        const sp = Math.ceil(s0 / SPAN) * SPAN;
+                        if (sp < s1 || (q === pieces - 1 && Math.abs(sp - s1) < 1e-6 && false)) {
+                            const f = (sp - s0) / (s1 - s0);
+                            const cxp = px0 + (px1 - px0) * f;
+                            const czp = pz0 + (pz1 - pz0) * f;
+                            for (const sd of [-1, 1]) {
+                                const o = sd * (half - 0.5);
+                                const mx = cxp + nxx * o;
+                                const mz = czp + nzz * o;
+                                if (roadBelow(mx, mz)) continue;
+                                const top = edgeY(k, sp, mx, mz) - SLAB - RISE + 0.1;
+                                const bot = terrainY(mx, mz) - 0.4;
+                                if (top - bot < 0.8) continue;
+                                const th = 0.9;
+                                const wd = 0.6;
+                                const C4 = [
+                                    [mx - ux * th - uz * wd, mz - uz * th + ux * wd],
+                                    [mx + ux * th - uz * wd, mz + uz * th + ux * wd],
+                                    [mx + ux * th + uz * wd, mz + uz * th - ux * wd],
+                                    [mx - ux * th + uz * wd, mz - uz * th - ux * wd],
+                                ];
+                                for (let fc = 0; fc < 4; fc++) {
+                                    const A = C4[fc];
+                                    const B = C4[(fc + 1) % 4];
+                                    const nl = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+                                    skirt(deckRoad, A[0], A[1], top, bot, B[0], B[1], top, bot, (B[1] - A[1]) / nl, -(B[0] - A[0]) / nl);
+                                }
                             }
                         }
                     }
@@ -3270,7 +3352,7 @@
             en: {
                 press: 'PRESS SPACE BAR TO PLAY', tap: 'TAP TO PLAY', skipK: 'SKIP · SPACE', skipT: 'TAP TO SKIP ▸',
                 earn: 'EARNINGS · MXN', map: 'MAP', sndOn: 'SOUND ON', sndOff: 'SOUND OFF', decline: 'Decline', accept: 'Accept',
-                online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', redLight: '⚠ RED LIGHT', policeStop: '🚔 POLICE · PULL OVER', policeWarn: 'Officer: ticket issued. Drive carefully.', camHead: 'FRONT CAM · UBR-01', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
+                online: 'ONLINE', goOnline: 'GO ONLINE', clkT: 'traffic', clkG: 'goal', clkL: 'left', trH: 'HEAVY', trM: 'MODERATE', trL: 'LIGHT', paused: 'PAUSED', demHigh: 'High demand', demBusy: 'Busy', demNorm: 'Normal', redLight: '⚠ RED LIGHT', policeStop: '🚔 POLICE · PULL OVER', policeWarn: 'Officer: ticket issued. Drive carefully.', camHead: 'FRONT CAM', gfx: 'GRAPHICS', threeSoon: 'The Full 3D version is coming soon', radio: 'RADIO', radioOff: 'RADIO OFF',
                 keys: '<b>W</b>/<b>↑</b> / <b>RT</b> accelerate &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> brake &amp; reverse &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / stick steer &nbsp;·&nbsp; <b>SPACE</b> handbrake<br/><b>O</b> online / offline &nbsp;·&nbsp; <b>ENTER</b> accept &nbsp;·&nbsp; <b>X</b> decline &nbsp;·&nbsp; <b>M</b> city map &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> next song &nbsp;·&nbsp; <b>G</b> graphics (ASCII / Doom)<br/>Earn the shift goal before time runs out. Go online, pick riders up at the glowing markers, follow the GPS, mind the one-way arrows, and watch the battery.<br/><small>Map data © OpenStreetMap contributors · Buildings © Overture Maps Foundation</small>',
                 hintK: '<kbd>W</kbd> gas &nbsp; <kbd>S</kbd> brake &nbsp; <kbd>O</kbd> online &nbsp; <kbd>M</kbd> map &nbsp; <kbd>Enter</kbd> accept &nbsp; <kbd>X</kbd> decline &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Space</kbd> handbrake',
                 hintP: '<kbd>Stick</kbd> steer &nbsp; <kbd>RT</kbd> gas &nbsp; <kbd>LT</kbd> brake &nbsp; <kbd>A</kbd> accept &nbsp; <kbd>B</kbd> decline &nbsp; <kbd>Y</kbd> online &nbsp; <kbd>X</kbd> handbrake &nbsp; <kbd>Start</kbd> map &nbsp; <kbd>D-pad</kbd> radio',
@@ -3284,7 +3366,7 @@
             es: {
                 press: 'PRESIONA ESPACIO PARA JUGAR', tap: 'TOCA PARA JUGAR', skipK: 'SALTAR · ESPACIO', skipT: 'TOCA PARA SALTAR ▸',
                 earn: 'GANANCIAS · MXN', map: 'MAPA', sndOn: 'SONIDO SÍ', sndOff: 'SONIDO NO', decline: 'Rechazar', accept: 'Aceptar',
-                online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', redLight: '⚠ SEMÁFORO EN ROJO', policeStop: '🚔 POLICÍA · ORILLATE', policeWarn: 'Oficial: multa levantada. Maneja con cuidado.', camHead: 'CÁMARA FRONTAL · UBR-01', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
+                online: 'EN LÍNEA', goOnline: 'CONECTARME', clkT: 'tráfico', clkG: 'meta', clkL: 'restan', trH: 'PESADO', trM: 'MODERADO', trL: 'LIGERO', paused: 'PAUSA', demHigh: 'Demanda alta', demBusy: 'Movida', demNorm: 'Normal', redLight: '⚠ SEMÁFORO EN ROJO', policeStop: '🚔 POLICÍA · ORILLATE', policeWarn: 'Oficial: multa levantada. Maneja con cuidado.', camHead: 'CÁMARA', gfx: 'GRÁFICOS', threeSoon: 'La versión Full 3D llegará pronto', radio: 'RADIO', radioOff: 'RADIO APAGADO',
                 keys: '<b>W</b>/<b>↑</b> / <b>RT</b> acelerar &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> frenar y reversa &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / palanca dirigir &nbsp;·&nbsp; <b>ESPACIO</b> freno de mano<br/><b>O</b> conectar / desconectar &nbsp;·&nbsp; <b>ENTER</b> aceptar &nbsp;·&nbsp; <b>X</b> rechazar &nbsp;·&nbsp; <b>M</b> mapa &nbsp;·&nbsp; <b>T</b> radio &nbsp;·&nbsp; <b>N</b> siguiente canción &nbsp;·&nbsp; <b>G</b> gráficos (ASCII / Doom)<br/>Junta la meta del turno antes de que se acabe el tiempo. Conéctate, recoge pasajeros en las marcas brillantes, sigue el GPS, respeta las flechas de sentido y cuida la batería.<br/><small>Datos del mapa © colaboradores de OpenStreetMap · Edificios © Overture Maps Foundation</small>',
                 hintK: '<kbd>W</kbd> acelerar &nbsp; <kbd>S</kbd> frenar &nbsp; <kbd>O</kbd> conectar &nbsp; <kbd>M</kbd> mapa &nbsp; <kbd>Enter</kbd> aceptar &nbsp; <kbd>X</kbd> rechazar &nbsp; <kbd>T</kbd> radio &nbsp; <kbd>Espacio</kbd> freno de mano',
                 hintP: '<kbd>Palanca</kbd> dirigir &nbsp; <kbd>RT</kbd> acelerar &nbsp; <kbd>LT</kbd> frenar &nbsp; <kbd>A</kbd> aceptar &nbsp; <kbd>B</kbd> rechazar &nbsp; <kbd>Y</kbd> conectar &nbsp; <kbd>X</kbd> freno de mano &nbsp; <kbd>Start</kbd> mapa &nbsp; <kbd>Cruceta</kbd> radio',
@@ -3298,7 +3380,7 @@
             ja: {
                 press: 'スペースキーでプレイ', tap: 'タップしてプレイ', skipK: 'スキップ · SPACE', skipT: 'タップでスキップ ▸',
                 earn: '収入 · MXN', map: 'マップ', sndOn: 'サウンド ON', sndOff: 'サウンド OFF', decline: '拒否', accept: '承諾',
-                online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', redLight: '⚠ 赤信号', policeStop: '🚔 警察 · 停車してください', policeWarn: '警官: 切符を切られました。安全運転で。', camHead: 'フロントカメラ · UBR-01', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
+                online: 'オンライン', goOnline: 'オンラインにする', clkT: '交通', clkG: '目標', clkL: '残り', trH: '渋滞', trM: 'やや混雑', trL: '空いている', paused: '一時停止', demHigh: '需要が高い', demBusy: 'やや多い', demNorm: '通常', redLight: '⚠ 赤信号', policeStop: '🚔 警察 · 停車してください', policeWarn: '警官: 切符を切られました。安全運転で。', camHead: 'フロントカメラ', gfx: 'グラフィック', threeSoon: 'Full 3D版は近日公開予定です', radio: 'ラジオ', radioOff: 'ラジオ OFF',
                 keys: '<b>W</b>/<b>↑</b> / <b>RT</b> アクセル &nbsp;·&nbsp; <b>S</b>/<b>↓</b> / <b>LT</b> ブレーキ・バック &nbsp;·&nbsp; <b>A</b><b>D</b>/<b>←</b><b>→</b> / スティック ハンドル &nbsp;·&nbsp; <b>SPACE</b> サイドブレーキ<br/><b>O</b> オンライン切替 &nbsp;·&nbsp; <b>ENTER</b> 承諾 &nbsp;·&nbsp; <b>X</b> 拒否 &nbsp;·&nbsp; <b>M</b> マップ &nbsp;·&nbsp; <b>T</b> ラジオ &nbsp;·&nbsp; <b>N</b> 次の曲 &nbsp;·&nbsp; <b>G</b> グラフィック (ASCII / Doom)<br/>時間内にシフトの目標を稼ごう。オンラインにして光るマーカーで乗客を乗せ、GPSに従い、一方通行の矢印を守り、バッテリーに注意。<br/><small>地図データ © OpenStreetMap contributors · 建物 © Overture Maps Foundation</small>',
                 hintK: '<kbd>W</kbd> アクセル &nbsp; <kbd>S</kbd> ブレーキ &nbsp; <kbd>O</kbd> オンライン &nbsp; <kbd>M</kbd> マップ &nbsp; <kbd>Enter</kbd> 承諾 &nbsp; <kbd>X</kbd> 拒否 &nbsp; <kbd>T</kbd> ラジオ &nbsp; <kbd>Space</kbd> サイドブレーキ',
                 hintP: '<kbd>スティック</kbd> ハンドル &nbsp; <kbd>RT</kbd> アクセル &nbsp; <kbd>LT</kbd> ブレーキ &nbsp; <kbd>A</kbd> 承諾 &nbsp; <kbd>B</kbd> 拒否 &nbsp; <kbd>Y</kbd> オンライン &nbsp; <kbd>X</kbd> サイドブレーキ &nbsp; <kbd>Start</kbd> マップ &nbsp; <kbd>十字キー</kbd> ラジオ',
@@ -4054,13 +4136,13 @@
         hud.innerHTML =
             '<div class="ubr-score"><span>EARNINGS · MXN</span><b>$0</b><small>0 trips</small><small class="ubr-safety"></small></div>' +
             '<div class="ubr-zone"><span>ZONE</span><b>—</b><em></em><small class="ubr-clock"></small></div>' +
-            '<div class="ubr-cams ubr-deck"><div class="ubr-cam front"><div class="ubr-cam-head"><i></i><span class="ubr-cam-title">FRONT CAM · UBR-01</span>' +
-            '<span class="ubr-pax-nav"><button type="button" class="ubr-pn" data-d="-1" aria-label="Previous card">‹</button>' +
+            '<div class="ubr-cams ubr-deck"><div class="ubr-cam front"><div class="ubr-cam-head"><i></i><span class="ubr-cam-title">FRONT CAM</span>' +
+            '<span class="ubr-pax-nav"><button type="button" class="ubr-swap ubr-swap-cam" title="Switch to the passengers">👥 0 ⇄</button><button type="button" class="ubr-pn" data-d="-1" aria-label="Previous card">‹</button>' +
             '<span class="ubr-pn-dots"></span><button type="button" class="ubr-pn" data-d="1" aria-label="Next card">›</button></span></div>' +
             '<canvas class="ubr-cam-canvas" width="190" height="150"></canvas>' +
             '<div class="ubr-cam-cap"><b></b><span></span></div></div>' +
             '<div class="ubr-cam ubr-pax"><div class="ubr-cam-head"><i></i><span class="ubr-pax-title">PASSENGERS</span>' +
-            '<span class="ubr-pax-nav"><button type="button" class="ubr-pn" data-d="-1" aria-label="Previous card">‹</button>' +
+            '<span class="ubr-pax-nav"><button type="button" class="ubr-swap ubr-swap-pax" title="Back to the front cam">📷 ⇄</button><button type="button" class="ubr-pn" data-d="-1" aria-label="Previous card">‹</button>' +
             '<span class="ubr-pn-dots"></span><button type="button" class="ubr-pn" data-d="1" aria-label="Next card">›</button></span></div>' +
             '<canvas class="ubr-pax-canvas" width="190" height="150"></canvas>' +
             '<div class="ubr-cam-cap"><b></b><span></span></div></div></div>' +
@@ -4131,6 +4213,15 @@
         const elPaxWho = $('.ubr-pax .ubr-cam-cap b');
         const elPaxText = $('.ubr-pax .ubr-cam-cap span');
         const elDots = hud.querySelectorAll('.ubr-pn-dots');
+        const swapCam = $('.ubr-swap-cam');
+        const swapPax = $('.ubr-swap-pax');
+        hud.querySelectorAll('.ubr-swap').forEach((b) =>
+            b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                deck = deck === 0 ? 1 : 0; // one tap: driver <-> passengers
+                paxCapKey = '';
+            }),
+        );
         const camCard = $('.ubr-deck .ubr-cam');
         const paxCard = $('.ubr-pax');
         let deck = 0; // 0 = front cam in front; 1 = passengers (top view); 2.. = one card per rider
@@ -5079,6 +5170,8 @@
             paxPage = Math.max(0, deck - 1);
             const dots = Array.from({ length: total }, (_, i) => (i === deck ? '●' : '○')).join(' ');
             elDots.forEach((e) => (e.textContent = dots));
+            swapCam.textContent = `👥 ${n} ⇄`;
+            swapPax.textContent = `📷 ${n ? '· ' + n + ' 👥' : ''} ⇄`;
             camCard.classList.toggle('front', deck === 0);
             paxCard.classList.toggle('front', deck !== 0);
             if (paxPage > 0) {
