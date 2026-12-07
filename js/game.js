@@ -7143,8 +7143,8 @@
         }
 
         function layout() {
-            const vw = innerWidth;
-            const vh = innerHeight;
+            const vw = STANDALONE ? document.body.clientWidth : innerWidth;
+            const vh = STANDALONE ? document.body.clientHeight : innerHeight;
             if (vw < 50 || vh < 50) {
                 cols = rows = 0;
                 return;
@@ -7605,7 +7605,32 @@
             updateClip();
             if (reduced.matches) render(true);
         }
-        fsBtn.addEventListener('click', () => setFull(!full));
+        function setWindowed(windowed) {
+            const html = document.documentElement;
+            html.classList.toggle('ubr-windowed', windowed);
+            const labels = { es: ['Pantalla normal','Pantalla completa'], en: ['Windowed view','Full screen'], ja: ['通常表示','全画面表示'] };
+            const label = (labels[gameLang()] || labels.en)[windowed ? 1 : 0];
+            fsBtn.title = label;
+            fsBtn.setAttribute('aria-label', label);
+            fsBtn.innerHTML = windowed ? ICON_EXPAND : ICON_COLLAPSE;
+            layout();
+        }
+        async function toggleWindow() {
+            const windowed = !document.documentElement.classList.contains('ubr-windowed');
+            setWindowed(windowed);
+            try {
+                if (windowed && document.fullscreenElement) await document.exitFullscreen();
+                else if (!windowed && !document.fullscreenElement) await document.documentElement.requestFullscreen?.();
+            } catch { /* The in-page size toggle also works in an embedded browser. */ }
+        }
+        for (const type of ['keydown','keyup']) fsBtn.addEventListener(type, e => {
+            if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+        });
+        fsBtn.addEventListener('click', e => {
+            if (e.detail) fsBtn.blur();
+            if (STANDALONE) toggleWindow();
+            else setFull(!full);
+        });
         const GAME_KEYS = [
             'Space',
             'ArrowUp',
@@ -7635,8 +7660,11 @@
         addEventListener('keydown', (e) => {
             if (!full) return;
             if (driverView?.menuOpen) return;
-            if (e.key === 'Escape' && !STANDALONE) {
-                setFull(false);
+            if (e.key === 'Escape') {
+                if (STANDALONE) {
+                    setWindowed(true);
+                    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                } else setFull(false);
                 return;
             }
             if (GAME_KEYS.includes(e.code)) e.preventDefault();
@@ -7675,7 +7703,10 @@
         });
         addEventListener('blur', () => Object.keys(keys).forEach((k) => delete keys[k]));
         document.addEventListener('fullscreenchange', () => {
-            if (!document.fullscreenElement && full) setFull(false);
+            if (!document.fullscreenElement && full) {
+                if (STANDALONE) setWindowed(true);
+                else setFull(false);
+            }
         });
 
         function updateClip() {
@@ -7870,6 +7901,7 @@
                     const boot = document.getElementById('boot');
                     if (boot) boot.remove();
                     setFull(true);
+                    setWindowed(false);
                     if (window.UBR_LOS_ARCOS) beginGame();
                     render(true);
                 }
